@@ -1,6 +1,6 @@
 # DSH Miniflux Reader
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧栏阅读 Miniflux：浏览、搜索、标记已读和收藏。普通阅读不调用模型；手动总结会把文章正文发给所选的 DSH 模型供应商。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧栏阅读 Miniflux：浏览、搜索、标记已读和收藏。普通阅读不调用模型；手动总结会把文章正文发给所选的 DSH 模型供应商。若仍在使用旧版 `deepseek-api` 摘要配置，请求会直接发给 DeepSeek API。
 
 ```sh
 dsh plugin --profile web add dsh-miniflux-reader
