@@ -1,0 +1,12 @@
+DSH Miniflux Reader
+
+Derived from Hermes Miniflux Reader by WUZICANGJIE and contributors.
+Upstream baseline: 082e2533beddeab77060cc42c93739ae399f2e31 (0.3.3)
+
+The reader state machine, HTML sanitizer, article context construction and
+regression tests retain the upstream MIT license, reproduced in LICENSE.
+Host registration, authenticated routes, native controls, conversation draft
+handoff and the Node.js backend are adapted for DeepSeek Harness.
+
+DSH runtime packages are provided by the host and are not bundled into this
+plugin. Their original licenses apply to those separately installed packages.

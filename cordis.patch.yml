@@ -1,0 +1,4 @@
+- insert:
+    - id: miniflux-reader
+      name: dsh-miniflux-reader
+      config: {}

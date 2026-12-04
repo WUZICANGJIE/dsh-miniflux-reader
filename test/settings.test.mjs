@@ -1,0 +1,570 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { JSDOM } from 'jsdom'
+import { createSettingsPage, modelKey } from '../src/client/settings.js'
+import { createSettingsMemory, createSettingsHost } from '../src/client/settings-host.js'
+import { createMinifluxService } from '../src/server/service.js'
+
+const dom = new JSDOM('<html><body></body></html>', { url: 'https://fixture.test', pretendToBeVisual: true })
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true, requestAnimationFrame: callback => callback() })
+const require = createRequire(import.meta.url)
+const React = require('react'), { createRoot } = require('react-dom/client')
+const { act, createElement: h } = React
+const P = {
+  Button: ({ variant, size, ...props }) => h('button', props),
+  Input: ({ className, ...props }) => h('span', { className }, h('input', props)),
+  Tag: ({ tone, children }) => h('span', null, children),
+  Menu: ({ anchor, open, items, onSelect }) => h('div', null, anchor, open && h('div', { role: 'menu' }, items.map(item =>
+    item.type === 'label' ? h('div', { key: item.id }, item.text)
+      : h('button', { key: item.id, type: 'button', role: 'menuitem', disabled: item.disabled, onClick: () => onSelect(item.id) }, item.label)))),
+  Modal: ({ open, title, description, footer, onClose }) => open ? h('div', { role: 'dialog', 'aria-label': title }, h('p', null, description), footer,
+    h('button', { onClick: onClose }, 'Close')) : null,
+}
+const Settings = createSettingsPage(React, P)
+const catalog = () => ({ default: { provider: 'account', model: 'flash' }, groups: [
+  { id: 'account', name: 'DeepSeek account', models: [{ id: 'flash', name: 'DeepSeek Flash' }] },
+  { id: 'custom', name: 'My provider', models: [{ id: 'chosen', name: 'Chosen model' }] },
+], failures: [] })
+
+async function fixture(t, options = {}) {
+  const credentials = new Map([['FIXTURE_KEY', 'synthetic-old-key'], ['OTHER_KEY', 'synthetic-other-key']])
+  const verified = []
+  const calls = [], mutations = [], listeners = new Set(), updates = new Set()
+  let value = { baseUrl: 'https://saved.test', apiKeyEnv: 'FIXTURE_KEY', summaryMode: 'default', summaryModel: null, ...options.value }
+  let snapshot = { status: 'ready', value, writable: true, revision: 2 }
+  const state = { accepted: true, keyFailure: false, connectionFailure: false, catalog: catalog(), ...options }
+  const form = { getSnapshot: () => snapshot, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+    mutate: async (ops, revision) => {
+      calls.push('config'); mutations.push({ ops, revision })
+      if (state.onMutate) await state.onMutate()
+      if (!state.accepted || revision !== snapshot.revision) return false
+      const next = { ...value }
+      for (const op of ops) { if (op.op === 'unset') delete next[op.path[0]]; else next[op.path[0]] = op.value }
+      publish(next)
+      return true
+    },
+  }
+  const publish = next => { value = next; snapshot = { ...snapshot, value, revision: snapshot.revision + 1 }; listeners.forEach(fn => fn()) }
+  const api = { request: async path => {
+    calls.push(path)
+    if (path === '/configuration') return { namespace: 'fixture', baseUrl: 'https://old.test', apiKeyEnv: 'OLD_KEY', legacyKeyFile: false, ...options.info }
+    if (path === '/status') return { configured: true, base_url: value.baseUrl }
+    if (path === '/connection-check') {
+      verified.push([value.baseUrl, credentials.get(value.apiKeyEnv)])
+      if (state.onCheck) await state.onCheck()
+      if (state.connectionFailure) throw Object.assign(new Error('private server details'), { code: 'connection_auth' })
+      if (state.checkConnection) return state.checkConnection()
+      return { ok: true, base_url: value.baseUrl }
+    }
+    throw new Error('Unexpected request')
+  } }
+  const host = { models: async () => state.catalogLoader ? state.catalogLoader() : state.catalog,
+    credential: async ref => state.credentialLoader ? state.credentialLoader(ref) : ({ configured: state.credentialConfigured ?? credentials.has(ref), writable: true }),
+    subscribe: fn => { updates.add(fn); return () => updates.delete(fn) } }
+  const memory = createSettingsMemory(), generation = {}, cache = memory.forConnection(generation, 'fixture', () => true)
+  const props = { api, host, forms: { get: () => form }, current: () => true, memory: cache, standalone: true,
+    onBack: () => { calls.push('back') }, storeCredential: async (ref, token) => {
+      calls.push(['key', ref, token])
+      if (state.onKey) await state.onKey()
+      if (state.keyFailure) throw new Error('secret backend details')
+      credentials.set(ref, token)
+    } }
+  let container, root
+  const mount = async () => { container = document.createElement('div'); document.body.append(container); root = createRoot(container); await act(async () => root.render(h(Settings, props))) }
+  const unmount = async () => { if (root) { await act(async () => root.unmount()); root = null; container.remove() } }
+  await mount(); t.after(unmount)
+  const buttons = text => [...container.querySelectorAll('button')].filter(e => e.textContent === text)
+  const click = async (text, last = false) => { const button = last ? buttons(text).at(-1) : buttons(text)[0]; assert(button, text); await act(async () => button.click()) }
+  const input = field => container.querySelector(`[data-field="${field}"]`)
+  const type = async (field, next) => {
+    const element = input(field); assert(element, field)
+    if (field === 'summaryModel') {
+      await act(async () => element.click())
+      const choice = [...container.querySelectorAll('[data-model-choice]')].find(e => e.dataset.modelChoice === next)?.closest('button')
+      assert(choice, 'Available model choice')
+      await act(async () => choice.click())
+      return
+    }
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(element, next)
+      element.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  const choices = async () => {
+    await act(async () => input('summaryModel').click())
+    const values = [...container.querySelectorAll('[data-model-choice]')].map(e => e.dataset.modelChoice)
+    await act(async () => input('summaryModel').click())
+    return values
+  }
+  return { credentials, verified, calls, mutations, state, props, memory, cache, click, input, type, buttons, mount, unmount, choices,
+    node: () => container, value: () => value,
+    publish: async next => act(async () => publish({ ...value, ...next })),
+    refresh: async () => act(async () => updates.forEach(fn => fn())),
+    render: async changes => { Object.assign(props, changes); await act(async () => root.render(h(Settings, props))) },
+  }
+}
+
+test('native snapshot supplies both values and revision; picking a model never overwrites stale configuration fields', async t => {
+  const f = await fixture(t)
+  assert.equal(f.input('baseUrl').value, 'https://saved.test')
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.click('Save and test')
+  assert.equal(f.mutations[0].revision, 2)
+  assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['summaryMode', 'summaryModel'])
+  assert.equal(f.value().baseUrl, 'https://saved.test')
+  assert.deepEqual(f.value().summaryModel, { provider: 'custom', model: 'chosen' })
+  assert.match(f.node().textContent, /Connection verifiedhttps:\/\/saved.test/)
+})
+
+test('one action checks unchanged settings, then saves edits before verifying exactly the saved target', async t => {
+  const f = await fixture(t)
+  assert.equal(f.buttons('Test connection').length, 0)
+  assert.equal(f.buttons('Replace token').length, 0)
+  const tokenInput = f.input('token')
+  assert.equal(tokenInput.value, '')
+  assert.match(tokenInput.placeholder, /Leave blank/)
+  assert.equal(f.buttons('Save and test')[0].disabled, false)
+  await f.click('Save and test')
+  assert.equal(f.mutations.length, 0)
+  assert(!f.calls.some(call => Array.isArray(call)))
+  assert.deepEqual(f.calls.slice(-2), ['/status', '/connection-check'])
+  await f.type('baseUrl', ' https://saved.test ')
+  await f.click('Save and test')
+  assert.equal(f.mutations.length, 0, 'Whitespace-only edits do not rewrite settings')
+  assert.equal(f.calls.filter(call => call === '/connection-check').length, 2)
+  assert.equal(f.input('baseUrl').value, 'https://saved.test')
+  await f.type('baseUrl', 'https://new.test')
+  await f.type('token', 'synthetic-new-key')
+  await f.click('Save and test')
+  assert.deepEqual(f.calls.slice(-4), [['key', f.value().apiKeyEnv, 'synthetic-new-key'], 'config', '/status', '/connection-check'])
+  assert.notEqual(f.value().apiKeyEnv, 'FIXTURE_KEY')
+  assert(!JSON.stringify(f.mutations).includes('synthetic-new-key'))
+  assert.equal(f.input('token'), tokenInput, 'The credential input stays mounted after saving')
+  assert.equal(f.input('token').value, '')
+  assert.match(f.node().textContent, /Connection verifiedhttps:\/\/new.test/)
+  assert.equal(f.memory.dirty(), false)
+})
+
+test('external updates expose conflicts before saving; rebase merges untouched fields and never reuses a token on a changed connection', async t => {
+  const f = await fixture(t)
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.type('token', 'old-account-key')
+  await f.publish({ baseUrl: 'https://another.test', apiKeyEnv: 'ANOTHER_KEY' })
+  assert(f.buttons('Save and test')[0].disabled)
+  assert.match(f.node().textContent, /Settings changed elsewhere/)
+  await f.click('Save and test')
+  assert.equal(f.mutations.length, 0)
+  await f.click('Keep my edits')
+  assert.equal(f.input('baseUrl').value, 'https://another.test')
+  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
+  assert.equal(f.input('token').value, '')
+  assert.match(f.node().textContent, /Enter the new token again/)
+  await f.click('Save and test')
+  assert(!f.calls.some(call => Array.isArray(call)))
+  assert.equal(f.value().apiKeyEnv, 'ANOTHER_KEY')
+})
+
+test('same-revision refusal is not mislabeled as a conflict; draft remains editable', async t => {
+  const f = await fixture(t, { accepted: false })
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
+  assert.match(f.node().textContent, /DSH did not accept/)
+  assert.doesNotMatch(f.node().textContent, /Settings changed elsewhere/)
+  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
+})
+
+test('credential failure and connection failure distinguish already-saved settings from pending token', async t => {
+  const f = await fixture(t, { keyFailure: true })
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.type('token', 'synthetic-key')
+  await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'model')
+  assert.equal(f.input('token').value, 'synthetic-key')
+  assert.match(f.node().textContent, /Settings saved.*Token was not saved/)
+  assert(!f.calls.includes('/connection-check'))
+  f.state.keyFailure = false; f.state.connectionFailure = true
+  await f.click('Save and test')
+  assert.match(f.node().textContent, /Settings saved.*Token saved.*server refused the token/)
+  assert.equal(f.input('token').value, '')
+  assert.doesNotMatch(f.node().textContent, /private|secret backend/)
+  assert.equal(f.memory.dirty(), false)
+})
+
+test('return/discard is confirmed; host unmount restores the draft in memory, and locale changes preserve edits', async t => {
+  const f = await fixture(t)
+  await f.type('token', 'unsaved-memory-token')
+  await f.click('Back to reader')
+  assert(f.node().querySelector('[role=dialog]'))
+  await f.click('Continue editing')
+  assert(!f.calls.includes('back'))
+  await f.unmount(); await f.mount()
+  assert.equal(f.input('token').value, 'unsaved-memory-token')
+  assert.match(f.node().textContent, /Unsaved draft restored/)
+  await f.render({ locale: 'zh' })
+  assert.match(f.node().textContent, /有未保存的修改/)
+  assert.equal(f.input('token').value, 'unsaved-memory-token')
+  await f.click('放弃修改'); await f.click('放弃修改', true)
+  assert.equal(f.input('token').value, '')
+  assert.equal(f.memory.dirty(), false)
+})
+
+test('late successful credential settlement clears the cached token but cannot start another operation after unmount', async t => {
+  let finish
+  const f = await fixture(t, { onKey: () => new Promise(resolve => { finish = resolve }) })
+  await f.type('token', 'pending-key')
+  await f.click('Save and test')
+  assert.equal(typeof finish, 'function')
+  await f.unmount()
+  await f.mount()
+  assert.match(f.node().textContent, /Saving/)
+  assert.equal(f.input('token'), null, 'Reopening during a pending write must not expose a second editable draft')
+  await act(async () => finish())
+  assert.equal(f.memory.dirty(), false)
+  assert(!f.calls.includes('/connection-check'))
+  assert.equal(f.input('token').value, '')
+})
+
+test('model refresh updates friendly default names and reports missing models without changing a draft selection', async t => {
+  const f = await fixture(t)
+  assert.match(f.node().textContent, /Current default: DeepSeek Flash · DeepSeek account/)
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  f.state.catalog = { default: { provider: 'account', model: 'flash' }, groups: [], failures: [{ name: 'My provider', message: 'private raw error' }] }
+  await f.refresh()
+  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
+  assert.match(f.node().textContent, /Unavailable/)
+  assert.doesNotMatch(f.node().textContent, /private raw error/)
+  await f.click('Save and test')
+  assert.equal(f.mutations.length, 0)
+  assert.equal(f.input('summaryModel').getAttribute('aria-invalid'), 'true')
+})
+
+test('summary-only edits work before Miniflux setup; validation focuses and explains each invalid connection field', async t => {
+  const f = await fixture(t, { value: { baseUrl: '' } })
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'model')
+  await f.type('baseUrl', 'http://remote.test/path')
+  await f.click('Save and test')
+  assert.equal(f.input('baseUrl').getAttribute('aria-invalid'), 'true')
+  assert.equal(document.activeElement, f.input('baseUrl'))
+  await f.type('baseUrl', 'https://new.test'); await f.type('apiKeyEnv', 'invalid-name')
+  await f.click('Save and test')
+  assert.equal(f.input('apiKeyEnv').closest('details').open, true)
+  assert.equal(document.activeElement, f.input('apiKeyEnv'))
+})
+
+test('a late model catalog cannot replace a newer refresh', async t => {
+  let finish
+  const f = await fixture(t, { catalogLoader: () => new Promise(resolve => { finish = resolve }) })
+  f.state.catalogLoader = null
+  await f.refresh()
+  assert.match(f.node().textContent, /DeepSeek Flash · DeepSeek account/)
+  await act(async () => finish({ groups: [], failures: [], default: { provider: 'stale', model: 'stale' } }))
+  assert.match(f.node().textContent, /DeepSeek Flash · DeepSeek account/)
+  assert.doesNotMatch(f.node().textContent, /stale · stale/)
+})
+
+test('background refresh preserves an empty token input and focus, plus the previously loaded model choices', async t => {
+  const f = await fixture(t, { credentialConfigured: false })
+  const input = f.input('token')
+  input.focus()
+  const pending = []
+  f.state.credentialLoader = () => new Promise(resolve => pending.push(() => resolve({ configured: false, writable: true })))
+  f.state.catalogLoader = () => new Promise(resolve => pending.push(() => resolve(catalog())))
+  await f.refresh()
+  assert.equal(f.input('token'), input)
+  assert.equal(document.activeElement, input)
+  assert.equal((await f.choices()).length, 3)
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'model', 'An in-flight refresh cannot invalidate a known selection')
+  await act(async () => pending.forEach(resolve => resolve()))
+  f.state.catalogLoader = async () => { throw new Error('offline') }
+  await f.refresh()
+  assert.equal((await f.choices()).length, 3)
+  assert.match(f.node().textContent, /Showing the last loaded list/)
+})
+
+test('legacy mode is absent from choices; existing legacy configuration and credential references are preserved until changed', async t => {
+  const f = await fixture(t)
+  assert(!(await f.choices()).includes('deepseek-api'))
+  assert(f.input('apiKeyEnv'), 'Credential reference remains available')
+  await f.publish({ summaryMode: 'deepseek-api' })
+  assert.equal(f.input('summaryModel').value, 'deepseek-api')
+  assert.match(f.input('summaryModel').textContent, /Legacy DeepSeek API/)
+  assert(!(await f.choices()).includes('deepseek-api'))
+  await f.type('baseUrl', 'https://saved.test/')
+  await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'deepseek-api', 'Connection edits do not silently migrate the summary model')
+  assert.equal(f.value().apiKeyEnv, 'FIXTURE_KEY')
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'model')
+  assert(!(await f.choices()).includes('deepseek-api'))
+})
+
+for (const keyFailure of [false, true]) test(`closing during config persistence still settles the authorized token write; failure=${keyFailure}`, async t => {
+  let finish
+  const f = await fixture(t, { onMutate: () => new Promise(resolve => { finish = resolve }), keyFailure })
+  await f.type('baseUrl', 'https://saved.test/')
+  await f.type('token', 'pending-new-key')
+  await f.click('Save and test')
+  await f.unmount(); await f.mount()
+  assert.match(f.node().textContent, /Saving/)
+  await act(async () => finish())
+  assert(f.calls.some(call => Array.isArray(call) && call[0] === 'key' && call[2] === 'pending-new-key'))
+  assert(!f.calls.includes('/connection-check'), 'Closing does not start a later connection test')
+  assert.equal(f.input('baseUrl').value, 'https://saved.test/')
+  if (keyFailure) {
+    assert.equal(f.input('token').value, 'pending-new-key')
+    assert.match(f.node().textContent, /Settings saved.*Token was not saved/)
+  } else assert.equal(f.input('token').value, '')
+})
+
+test('a slow connection test does not lock a reopened editor or erase its new draft', async t => {
+  let finish
+  const f = await fixture(t, { onCheck: () => new Promise(resolve => { finish = resolve }) })
+  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
+  assert.equal(typeof finish, 'function')
+  await f.unmount(); await f.mount()
+  assert(f.input('baseUrl'), 'All writes are complete, so the form should be available')
+  await f.type('baseUrl', 'https://new-draft.test')
+  await act(async () => finish())
+  assert.equal(f.input('baseUrl').value, 'https://new-draft.test')
+  assert.equal(f.cache.get('fixture').draft.baseUrl, 'https://new-draft.test')
+})
+
+test('draft memory is isolated by host generation and surface; the native catalog adapter uses no session creation', async () => {
+  const memory = createSettingsMemory(), a = {}, b = {}
+  const first = memory.forConnection(a, 'reader', () => true)
+  first.set('fixture', { token: 'memory-only' })
+  assert.equal(memory.forConnection(a, 'native', () => true).get('fixture'), undefined)
+  assert.equal(memory.forConnection(b, 'reader', () => true).get('fixture'), undefined)
+  first.set('fixture', { token: 'late-old-value' })
+  assert.equal(memory.dirty(), false)
+  let connected = true
+  const events = [], releases = []
+  const host = createSettingsHost({ remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog() }) },
+    credentials: { describe: async () => ({ ok: true, value: { FIXTURE_KEY: { configured: true, writable: false, value: 'must-not-leak' } } }) },
+    $on: (event, fn) => { events.push([event, fn]); return () => releases.push(event) },
+  } }, () => connected)
+  assert.equal((await host.models()).groups.length, 2)
+  assert.deepEqual(await host.credential('FIXTURE_KEY'), { configured: true, writable: false })
+  const release = host.subscribe(() => {})
+  assert.equal(events.length, 5); release(); assert.equal(releases.length, 5)
+  connected = false
+  await assert.rejects(host.models(), /Connection changed/)
+})
+
+for (const [origin, destination, ref] of [
+  ['https://saved.test', 'https://destination.test', 'FIXTURE_KEY'],
+  ['https://saved.test', 'https://saved.test:8443', 'FIXTURE_KEY'],
+  ['https://localhost', 'http://localhost', 'FIXTURE_KEY'],
+  ['https://saved.test', 'https://saved.test', 'DESTINATION_KEY'],
+]) test(`connection admission requires explicit input for ${destination} / ${ref}`, async t => {
+  const f = await fixture(t, { value: { baseUrl: origin } })
+  await f.type('baseUrl', destination)
+  await f.type('apiKeyEnv', ref)
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.deepEqual(f.verified, [])
+  assert.equal(f.input('token').getAttribute('aria-invalid'), 'true')
+})
+
+test('connection admission prepares the destination while the saved origin still uses its own key', async t => {
+  const key = Promise.withResolvers(), config = Promise.withResolvers()
+  const f = await fixture(t, { onKey: () => key.promise, onMutate: () => config.promise })
+  const origins = new Map([['https://saved.test', 'synthetic-old-key'], ['https://destination.test', 'synthetic-destination']])
+  const reads = []
+  const service = createMinifluxService(f.value, { env: {},
+    resolveCredential: async ref => ({ value: f.credentials.get(ref) }),
+    fetchImpl: async (url, options) => {
+      const { origin, pathname } = new URL(url)
+      assert.equal(pathname, '/v1/me')
+      assert.equal(options.method, 'GET')
+      assert.equal(options.headers['X-Auth-Token'], origins.get(origin))
+      reads.push(origin)
+      return Response.json({ id: 1 })
+    } })
+  f.state.checkConnection = () => service.checkConnection()
+  await f.type('baseUrl', 'https://destination.test')
+  await f.type('token', 'synthetic-destination')
+  await f.click('Save and test')
+  const write = f.calls.find(Array.isArray)
+  assert.ok(write, 'Prepare credential before activating settings')
+  const ref = write[1]
+  assert.notEqual(ref, 'FIXTURE_KEY')
+  assert.equal(f.mutations.length, 0)
+  await service.checkConnection()
+  await act(async () => key.resolve())
+  await service.checkConnection()
+  assert.equal(f.credentials.get(f.value().apiKeyEnv), 'synthetic-old-key')
+  assert.equal(f.value().baseUrl, 'https://saved.test')
+  assert.deepEqual(f.mutations, [{ revision: 2, ops: [
+    { op: 'set', path: ['baseUrl'], value: 'https://destination.test' }, { op: 'set', path: ['apiKeyEnv'], value: ref },
+  ] }])
+  await act(async () => config.resolve())
+  assert.deepEqual(f.verified, [['https://destination.test', 'synthetic-destination']])
+  assert.deepEqual(reads, ['https://saved.test', 'https://saved.test', 'https://destination.test'])
+})
+
+test('connection admission leaves the previous connection usable on preparation failure or form conflict', async t => {
+  const f = await fixture(t, { keyFailure: true })
+  await f.type('baseUrl', 'https://destination.test')
+  await f.type('token', 'synthetic-destination')
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.match(f.node().textContent, /Could not confirm the new token/)
+  f.state.keyFailure = false
+  const config = Promise.withResolvers()
+  f.state.onMutate = () => config.promise
+  await f.click('Save and test')
+  await f.publish({ summaryMode: 'deepseek-api' })
+  await act(async () => config.resolve())
+  const ref = f.calls.filter(Array.isArray).at(-1)[1]
+  assert.match(f.node().textContent, /prepared/i)
+  assert.ok(f.node().textContent.includes(ref))
+  assert.equal(f.credentials.get(ref), 'synthetic-destination')
+  assert.equal(f.value().baseUrl, 'https://saved.test')
+  assert.equal(f.credentials.get(f.value().apiKeyEnv), 'synthetic-old-key')
+  assert.deepEqual(f.verified, [])
+})
+
+test('connection admission refuses an existing unrelated destination reference', async t => {
+  const f = await fixture(t)
+  await f.type('apiKeyEnv', 'OTHER_KEY')
+  await f.type('token', 'synthetic-destination')
+  await f.click('Save and test')
+  assert.equal(f.credentials.get('OTHER_KEY'), 'synthetic-other-key')
+  assert.deepEqual(f.mutations, [])
+  assert.equal(f.input('apiKeyEnv').getAttribute('aria-invalid'), 'true')
+})
+
+test('connection admission keeps canonical-equivalent addresses on their existing reference', async t => {
+  const f = await fixture(t)
+  await f.type('baseUrl', 'https://SAVED.test:443/')
+  await f.click('Save and test')
+  assert.equal(f.value().apiKeyEnv, 'FIXTURE_KEY')
+  assert.equal(f.verified.length, 1)
+  assert.equal(f.verified[0][1], 'synthetic-old-key')
+})
+
+for (const ref of ['OTHER_KEY', 'MINIFLUX_API_KEY']) test(`first address with ${ref} requires a destination token`, async t => {
+  const f = await fixture(t, { value: { baseUrl: '', apiKeyEnv: undefined }, info: { baseUrl: '' } })
+  await f.type('baseUrl', 'https://first.test')
+  if (ref === 'OTHER_KEY') await f.type('apiKeyEnv', ref)
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.deepEqual(f.calls.filter(Array.isArray), [])
+  assert.deepEqual(f.verified, [])
+  assert.equal(f.input('token').getAttribute('aria-invalid'), 'true')
+  assert.match(f.node().textContent, /Enter the token for the new connection/)
+})
+
+test('first address stays unpublished until its unique credential is stored', async t => {
+  const key = Promise.withResolvers()
+  const f = await fixture(t, { value: { baseUrl: '', apiKeyEnv: undefined }, info: { baseUrl: '' }, onKey: () => key.promise })
+  await f.type('baseUrl', 'https://first.test')
+  await f.type('token', 'synthetic-first')
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.equal(f.value().baseUrl, '')
+  assert.deepEqual(f.verified, [])
+  const write = f.calls.find(Array.isArray)
+  assert.ok(write)
+  const ref = write[1]
+  assert.match(ref, /^MINIFLUX_API_KEY_[0-9a-f]{32}$/)
+
+  // Another app claims the default alias after the editor saw it was unused.
+  f.credentials.set('MINIFLUX_API_KEY', 'synthetic-other-app')
+  await act(async () => key.resolve())
+  assert.deepEqual(f.mutations, [{ revision: 2, ops: [
+    { op: 'set', path: ['baseUrl'], value: 'https://first.test' }, { op: 'set', path: ['apiKeyEnv'], value: ref },
+  ] }])
+  assert.deepEqual(f.calls.filter(Array.isArray), [['key', ref, 'synthetic-first']])
+  assert.equal(f.credentials.get('MINIFLUX_API_KEY'), 'synthetic-other-app')
+  assert.deepEqual(f.verified, [['https://first.test', 'synthetic-first']])
+})
+
+test('first setup and legacy migration keep their intended credential sources', async t => {
+  const f = await fixture(t, { value: { baseUrl: '', apiKeyEnv: undefined }, info: { baseUrl: '' } })
+  await f.type('baseUrl', 'https://first.test'); await f.type('token', 'synthetic-first')
+  await f.click('Save and test')
+  assert.match(f.value().apiKeyEnv, /^MINIFLUX_API_KEY_[0-9a-f]{32}$/)
+  assert.deepEqual(f.verified, [['https://first.test', 'synthetic-first']])
+
+  const legacy = await fixture(t, { value: { apiKeyEnv: undefined }, info: { legacyKeyFile: true } })
+  await legacy.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await legacy.click('Save and test')
+  assert.equal(legacy.value().apiKeyEnv, undefined)
+  legacy.state.keyFailure = true
+  await legacy.type('token', 'synthetic-migration')
+  await legacy.click('Save and test')
+  assert.equal(legacy.value().apiKeyEnv, undefined)
+  legacy.state.keyFailure = false
+  await legacy.click('Save and test')
+  assert.equal(legacy.credentials.get(legacy.value().apiKeyEnv), 'synthetic-migration')
+})
+
+test('a new settings owner cannot render the old form, recover its token or activate its pending switch', async t => {
+  const barrier = Promise.withResolvers()
+  let owner = 'first'
+  const f = await fixture(t, { onKey: () => barrier.promise })
+  await f.render({ current: () => owner === 'first' })
+  await f.type('baseUrl', 'https://destination.test')
+  await f.type('token', 'synthetic-destination'); await f.click('Save and test')
+  owner = 'second'
+  const metadata = Promise.withResolvers()
+  const forms = f.props.forms
+  await f.render({ api: { request: () => metadata.promise }, current: () => owner === 'second',
+    memory: f.memory.forConnection({}, 'fixture', () => owner === 'second'),
+    forms: { get: ns => { assert.equal(ns, 'second'); return forms.get(ns) } } })
+  assert.equal(f.input('token'), null)
+  await act(async () => metadata.resolve({ namespace: 'second', baseUrl: 'https://saved.test' }))
+  assert.equal(f.input('token').value, '')
+  await act(async () => barrier.resolve())
+  assert.deepEqual(f.mutations, [])
+  await f.unmount(); await f.mount()
+  assert.equal(f.input('token').value, '')
+})
+
+test('competing GUI saves with the same unused reference prefix cannot replace the winning credential', async t => {
+  const waits = []
+  const first = await fixture(t, { onMutate: () => { const wait = Promise.withResolvers(); waits.push(wait); return wait.promise } })
+  const second = await fixture(t)
+  await second.render({ api: first.props.api, host: first.props.host, forms: first.props.forms, storeCredential: first.props.storeCredential })
+  for (const [editor, name] of [[first, 'first'], [second, 'second']]) {
+    await editor.type('baseUrl', 'https://' + name + '.test')
+    await editor.type('apiKeyEnv', 'UNUSED')
+    await editor.type('token', 'synthetic-' + name)
+    await editor.click('Save and test')
+  }
+  assert.equal(waits.length, 2)
+  await act(async () => waits[0].resolve())
+  await act(async () => waits[1].resolve())
+  assert.equal(first.value().baseUrl, 'https://first.test')
+  assert.equal(first.credentials.get(first.value().apiKeyEnv), 'synthetic-first')
+  assert.equal(first.credentials.get('FIXTURE_KEY'), 'synthetic-old-key')
+  const losingRef = first.calls.filter(Array.isArray).at(-1)[1]
+  assert.notEqual(losingRef, first.value().apiKeyEnv)
+  assert.equal(first.credentials.get(losingRef), 'synthetic-second')
+  assert.ok(second.node().textContent.includes(losingRef))
+  assert.deepEqual(first.verified, [['https://first.test', 'synthetic-first']])
+})
+
+test('an unsaved token follows only the destination for which it was entered', async t => {
+  const f = await fixture(t)
+  await f.type('token', 'synthetic-rotation')
+  await f.type('baseUrl', 'https://other.test')
+  assert.equal(f.input('token').value, '')
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+})
+
+test('first address with an explicit token keeps a preconfigured reference intact', async t => {
+  const f = await fixture(t, { value: { baseUrl: '' }, info: { baseUrl: '' } })
+  await f.type('baseUrl', 'https://first.test'); await f.type('token', 'synthetic-first')
+  await f.click('Save and test')
+  assert.equal(f.credentials.get('FIXTURE_KEY'), 'synthetic-old-key')
+  assert.deepEqual(f.verified, [['https://first.test', 'synthetic-first']])
+})

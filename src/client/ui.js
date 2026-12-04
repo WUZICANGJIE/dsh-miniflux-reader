@@ -1,0 +1,49 @@
+/** Small prop adapters around the host's shared primitives. No host React identity is copied. */
+export function createUI(React, P) {
+  const h = React.createElement
+  function Button({ variant = 'ghost', size = 'sm', loading, style, ...props }) {
+    const iconOnly = size === 'icon-xs'
+    return h(P.Button, { ...props, type: props.type || 'button', variant, size: 'sm', 'aria-busy': loading || undefined,
+      style: iconOnly ? { width: 28, height: 28, padding: 0, flexShrink: 0, ...style } : style })
+  }
+  const names = {
+    'chevron-down': 'IconChevronDownOutlineRegular', 'chevron-right': 'IconChevronRightOutlineRegular',
+    'chevron-left': 'IconChevronLeftOutlineRegular', refresh: 'IconRefreshOutlineRegular',
+    search: 'IconSearchOutlineRegular', close: 'IconCloseOutlineRegular', warning: 'IconWarningOutlineRegular',
+    'link-external': 'IconLinkOutlineRegular', 'star-full': 'IconStarFillRegular',
+    star: 'IconStarOutlineRegular', check: 'IconCheckOutlineRegular',
+    'comment-discussion': 'IconNewChatOutlineRegular', sparkle: 'IconSparkleRegular',
+    ellipsis: 'IconEllipsisOutlineRegular', loading: 'IconLoadingOutlineRegular'
+  }
+  // Fallback glyphs are only for icons absent from an installed primitive version.
+  const glyph = { 'chevron-down': '⌄', 'chevron-right': '›', 'chevron-left': '‹', refresh: '↻', search: '⌕', close: '×', warning: '!', 'link-external': '↗', 'star-full': '★', star: '☆', check: '✓', 'comment-discussion': '…', sparkle: '✧', ellipsis: '⋯', loading: '◌', 'circle-filled': '●', 'circle-outline': '○' }
+  function Codicon({ name, size = 16, spinning = false }) {
+    const Icon = P[names[name]]
+    const pixels = typeof size === 'number' ? size : 14
+    // DSH 0.2.2 has no mail or star primitives. Keep these small reader symbols
+    // as vectors with the host's stroke geometry instead of ambiguous text glyphs.
+    const star = ['star', 'star-empty', 'star-full'].includes(name)
+    const mail = ['mail', 'mail-read'].includes(name)
+    if (!Icon && (star || mail)) return h('svg', { width: pixels, height: pixels, viewBox: '0 0 24 24', fill: star && name === 'star-full' ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      star ? h('path', { d: 'm12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L2.9 9.6l6.3-.9Z' })
+        : name === 'mail-read'
+          ? h('path', { d: 'm3 10 9-7 9 7v10H3ZM3 10l9 6 9-6M3 20l6-6m12 6-6-6' })
+          : h('path', { d: 'M3 5h18v14H3ZM3 5l9 7 9-7' }))
+    const content = Icon ? h(Icon, { size: pixels, 'aria-hidden': true })
+      : h('span', { 'aria-hidden': true, style: { display: 'inline-flex', width: pixels, height: pixels, justifyContent: 'center', alignItems: 'center', fontSize: pixels, lineHeight: 1 } }, glyph[name] || '•')
+    return spinning ? h('span', { 'data-spinning': 'true', 'aria-hidden': true, style: { display: 'inline-flex', width: pixels, height: pixels } }, content) : content
+  }
+  function EmptyState({ title, description }) {
+    return h('div', { className: 'miniflux-empty', style: { display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: '48px 24px', gap: 12, color: 'var(--dsw-alias-label-tertiary)', flex: 1 } },
+      h('div', null, title), description ? h('div', { style: { maxWidth: 420, overflowWrap: 'anywhere' } }, description) : null)
+  }
+  function ErrorState({ title, description, onRetry, retryLabel }) {
+    return h('div', { role: 'alert', style: { padding: 24, overflowWrap: 'anywhere' } }, h('p', null, title), description ? h('p', null, description) : null,
+      onRetry ? h(Button, { 'data-control': 'retry-article', onClick: onRetry }, retryLabel) : null)
+  }
+  function SegmentedControl({ value, onChange, options, className }) {
+    return h(P.SegmentedTabs, { value, onChange, className, label: 'Miniflux', items: options.map(option => ({ value: option.id, id: 'miniflux-view-' + option.id, panelId: 'miniflux-entries', label: option.label })) })
+  }
+  function Separator() { return h('hr', { style: { margin: '8px 0', border: 0, borderTop: '1px solid var(--dsw-alias-border-l1)' } }) }
+  return { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator }
+}

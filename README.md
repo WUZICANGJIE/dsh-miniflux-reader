@@ -1,0 +1,13 @@
+# DSH Miniflux Reader
+
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的侧栏阅读 Miniflux：浏览、搜索、标记已读和收藏。普通阅读不调用模型；手动总结会把文章正文发给所选的 DSH 模型供应商。
+
+```sh
+dsh plugin --profile web add dsh-miniflux-reader
+```
+
+重启 DSH 并刷新页面。从侧栏打开 **Miniflux → 设置**，填写 Miniflux 地址和 API token，再点「保存并测试」。Token 存在 DSH 凭据库里；收藏需要 Miniflux 2.3.2 或更新版本。
+
+开发：Node.js 24.9+，运行 `npm ci`、`npm test`。修改前端后运行 `npm run build`。
+
+这是纯 vibe coding 产物：代码由 AI 编写，未经完整安全审计。MIT 许可；上游署名见 [NOTICE](NOTICE)。
