@@ -47,6 +47,8 @@ describe('0.3.3 article reading', () => {
   it('the article opts back into text selection and sits in a bounded reading column', () => {
     const markup = html({ selectedId: 101, articleStatus: 'ready', article: data.article(101, '<h2>Part</h2><ul><li>one</li></ul>') })
     assert.match(markup, /<article data-selectable-text="true"[^>]*max-width:46rem/)
+    // A small inset keeps the title off the pane's top edge.
+    assert.match(markup, /<article data-selectable-text="true"[^>]*padding-block-start:0\.25rem/)
     assert.match(markup, /<h2>Part<\/h2>/)
     assert.match(markup, /<ul><li>one<\/li><\/ul>/)
   })

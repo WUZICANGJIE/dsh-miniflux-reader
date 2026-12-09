@@ -3835,7 +3835,7 @@
         "handoff-fallback"
       );
     }
-    const ARTICLE_COLUMN = { display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0, width: "100%", maxWidth: "46rem", margin: "0 auto" };
+    const ARTICLE_COLUMN = { display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0, width: "100%", maxWidth: "46rem", margin: "0 auto", paddingBlockStart: "0.25rem" };
     function articleHeader(entry) {
       const published = entry.published_at ? formatDateTime(entry.published_at) : "";
       const minutes = Number.isSafeInteger(entry.reading_time) && entry.reading_time > 0 ? entry.reading_time : 0;

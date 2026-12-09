@@ -4194,7 +4194,7 @@ function HandoffPrompt({ pending, actions }) {
 }
 
 /** The reading column: a comfortable measure, centred in a wide pane. */
-const ARTICLE_COLUMN = { display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, width: '100%', maxWidth: '46rem', margin: '0 auto' }
+const ARTICLE_COLUMN = { display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, width: '100%', maxWidth: '46rem', margin: '0 auto', paddingBlockStart: '0.25rem' }
 
 /** Title and byline, from the stored article or, while its body loads, from its list row. */
 function articleHeader(entry) {
