@@ -29,8 +29,19 @@ const held = new Map()
 const active = new Set()
 const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 4 })
 const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 6, rejectUnauthorized: true })
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
+const JSON_LITERAL_RE = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y
 let upstreamActive = 0
+const upstreamWaiters = []
 let summaryActive = 0
+
+function releaseUpstream() {
+  upstreamActive--
+  while (upstreamWaiters.length) {
+    const wake = upstreamWaiters.shift()
+    if (wake()) break
+  }
+}
 
 export class ReaderError extends Error {
   constructor(status, detail, extra = {}) {
@@ -59,44 +70,59 @@ function exact(body, keys) {
 export function parseRequestJSON(raw, limit = 4096) {
   if (Buffer.byteLength(raw) > limit) throw new ReaderError(413, 'The request is too large.')
   let s
-  try { s = Buffer.isBuffer(raw) ? new TextDecoder('utf-8', { fatal: true }).decode(raw) : raw }
+  try { s = Buffer.isBuffer(raw) ? UTF8_FATAL.decode(raw) : raw }
   catch { bad('The request must be valid UTF-8 JSON.') }
+  const len = s.length
   let p = 0
-  const ws = () => { while (/[\x20\t\r\n]/.test(s[p] || '\0')) p++ }
-  const str = () => {
-    if (s[p] !== '"') bad('The request must be valid JSON.')
+  const ws = () => {
+    while (p < len) {
+      const c = s.charCodeAt(p)
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break
+      p++
+    }
+  }
+  const str = decode => {
+    if (s.charCodeAt(p) !== 34) bad('The request must be valid JSON.')
     const start = p++
-    while (p < s.length) {
-      if (s[p] === '\\') { p += 2; continue }
-      if (s[p++] === '"') { try { return JSON.parse(s.slice(start, p)) } catch { bad('The request must be valid JSON.') } }
+    let escaped = false
+    while (p < len) {
+      const c = s.charCodeAt(p++)
+      if (c === 92) { escaped = true; p++; continue }
+      if (c === 34) {
+        if (!decode) return
+        if (!escaped) return s.slice(start + 1, p - 1)
+        try { return JSON.parse(s.slice(start, p)) } catch { bad('The request must be valid JSON.') }
+      }
     }
     bad('The request must be valid JSON.')
   }
   const val = depth => {
     if (depth > 32) bad('The request is too deeply nested.')
     ws()
-    if (s[p] === '"') { str(); return }
-    if (s[p] === '{') {
+    const ch = s.charCodeAt(p)
+    if (ch === 34) { str(false); return }
+    if (ch === 123) {
       p++; ws(); const keys = new Set()
-      if (s[p] === '}') { p++; return }
+      if (s.charCodeAt(p) === 125) { p++; return }
       for (;;) {
-        ws(); const key = str()
+        ws(); const key = str(true)
         if (keys.has(key)) bad('The request contains duplicate fields.')
-        keys.add(key); ws(); if (s[p++] !== ':') bad('The request must be valid JSON.')
-        val(depth + 1); ws(); const c = s[p++]
-        if (c === '}') return
-        if (c !== ',') bad('The request must be valid JSON.')
+        keys.add(key); ws(); if (s.charCodeAt(p++) !== 58) bad('The request must be valid JSON.')
+        val(depth + 1); ws(); const c = s.charCodeAt(p++)
+        if (c === 125) return
+        if (c !== 44) bad('The request must be valid JSON.')
       }
     }
-    if (s[p] === '[') {
-      p++; ws(); if (s[p] === ']') { p++; return }
-      for (;;) { val(depth + 1); ws(); const c = s[p++]; if (c === ']') return; if (c !== ',') bad('The request must be valid JSON.') }
+    if (ch === 91) {
+      p++; ws(); if (s.charCodeAt(p) === 93) { p++; return }
+      for (;;) { val(depth + 1); ws(); const c = s.charCodeAt(p++); if (c === 93) return; if (c !== 44) bad('The request must be valid JSON.') }
     }
-    const m = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(s.slice(p))
+    JSON_LITERAL_RE.lastIndex = p
+    const m = JSON_LITERAL_RE.exec(s)
     if (!m) bad('The request must be valid JSON.')
-    p += m[0].length
+    p = JSON_LITERAL_RE.lastIndex
   }
-  val(0); ws(); if (p !== s.length) bad('The request must be valid JSON.')
+  val(0); ws(); if (p !== len) bad('The request must be valid JSON.')
   try { return JSON.parse(s) } catch { bad('The request must be valid JSON.') }
 }
 
@@ -233,7 +259,7 @@ export async function readSecretFile(filename, dependencies = {}) {
     const { bytesRead } = await handle.read(buf, 0, 4097, 0)
     if (bytesRead > 4096) throw 0
     await verify()
-    const key = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(0, bytesRead)).trim()
+    const key = UTF8_FATAL.decode(buf.subarray(0, bytesRead)).trim()
     if (!/^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(key)) throw 0
     return key
   } catch { throw new ReaderError(503, 'The backend API key file must be a private, owned regular file containing one token.') }
@@ -258,6 +284,24 @@ async function boundedJSON(response, max, gzipAllowed = false) {
   const encoding = (response.headers.get('content-encoding') || 'identity').toLowerCase()
   if (encoding !== 'identity' && !(gzipAllowed && encoding === 'gzip')) throw new ReaderError(502, 'The upstream returned an unsupported content encoding.')
   if (Number(response.headers.get('content-length')) > max) { await cancelBody(response.body); throw new ReaderError(502, 'The upstream response is too large.', { code: 'response_too_large' }) }
+  if (encoding === 'identity') {
+    const chunks = []; let size = 0
+    try {
+      if (response.body) {
+        for await (const chunk of response.body) {
+          size += chunk.byteLength
+          if (size > max) throw new ReaderError(502, 'The upstream response is too large.', { code: 'response_too_large' })
+          chunks.push(chunk)
+        }
+      }
+      const data = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)
+      return JSON.parse(UTF8_FATAL.decode(data))
+    } catch (error) {
+      await cancelBody(response.body)
+      if (error instanceof ReaderError) throw error
+      throw new ReaderError(502, 'The upstream returned an invalid response.')
+    }
+  }
   let bytes = 0
   const wire = new Transform({ transform(chunk, _, done) {
     bytes += chunk.length
@@ -265,12 +309,9 @@ async function boundedJSON(response, max, gzipAllowed = false) {
   } })
   const source = Readable.from(response.body || [])
   source.on('error', error => wire.destroy(error))
-  let stream = source.pipe(wire)
-  if (encoding === 'gzip') {
-    const decoder = createGunzip()
-    stream.on('error', error => decoder.destroy(error))
-    stream = stream.pipe(decoder)
-  }
+  const decoder = createGunzip()
+  const stream = source.pipe(wire).pipe(decoder)
+  wire.on('error', error => decoder.destroy(error))
   const chunks = []; let size = 0
   try {
     for await (const chunk of stream) {
@@ -278,11 +319,12 @@ async function boundedJSON(response, max, gzipAllowed = false) {
       if (size > max) throw new ReaderError(502, 'The upstream response is too large.', { code: 'response_too_large' })
       chunks.push(chunk)
     }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+    const data = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)
+    return JSON.parse(UTF8_FATAL.decode(data))
   } catch (error) {
     if (error instanceof ReaderError) throw error
     throw new ReaderError(502, 'The upstream returned an invalid response.')
-  } finally { source.destroy(); wire.destroy(); stream.destroy() }
+  } finally { source.destroy(); wire.destroy(); decoder.destroy() }
 }
 async function cancelBody(body) {
   try { if (typeof body?.destroy === 'function') body.destroy(); else await body?.cancel() } catch {}
@@ -292,10 +334,20 @@ export function safeLink(value) {
   if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x20\\]/.test(value)) return ''
   try {
     const u = new URL(value)
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return ''
-    for (const key of [...u.searchParams.keys()]) if (SECRET_QUERY.test(key)) u.searchParams.delete(key)
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return ''
+    if (u.search) {
+      let toDelete = null
+      for (const key of u.searchParams.keys()) {
+        if (SECRET_QUERY.test(key)) (toDelete ||= []).push(key)
+      }
+      if (toDelete) for (const key of toDelete) u.searchParams.delete(key)
+    }
     // Fragments can contain OAuth credentials as well.
-    if (u.hash && [...new URLSearchParams(u.hash.slice(1)).keys()].some(key => SECRET_QUERY.test(key))) u.hash = ''
+    if (u.hash) {
+      for (const key of new URLSearchParams(u.hash.slice(1)).keys()) {
+        if (SECRET_QUERY.test(key)) { u.hash = ''; break }
+      }
+    }
     return u.href
   } catch { return '' }
 }
@@ -315,10 +367,13 @@ function entryDTO(raw, content = false) {
   if (content) dto.content = text(raw.content, 400_000)
   return dto
 }
-function purge(now) { for (const [key, until] of held) if (until <= now) held.delete(key) }
+function purge(now) { if (held.size) for (const [key, until] of held) if (until <= now) held.delete(key) }
 function registryKey(scope, entryId) { return `${scope}:${entryId}` }
-function isHeld(scope, entryId, now) { purge(now); return held.has(registryKey(scope, 0)) || held.has(registryKey(scope, entryId)) }
-const pause = ms => new Promise(resolveWait => setTimeout(resolveWait, ms))
+function isHeld(scope, entryId, now) {
+  if (!held.size) return false
+  purge(now)
+  return held.size > 0 && (held.has(registryKey(scope, 0)) || held.has(registryKey(scope, entryId)))
+}
 
 export function createMinifluxService(config = {}, dependencies = {}) {
   const fetchImpl = dependencies.fetchImpl || nativeFetch
@@ -380,8 +435,26 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     const waitUntil = Math.min(deadline, now() + 2000)
     while (upstreamActive >= 4) {
       signalCheck(signal)
-      if (now() >= waitUntil) throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
-      await pause(20)
+      const remaining = waitUntil - now()
+      if (remaining <= 0) throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
+      await new Promise(resolveWait => {
+        let settled = false
+        const done = () => {
+          if (settled) return false
+          settled = true
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', onAbort)
+          const idx = upstreamWaiters.indexOf(done)
+          if (idx !== -1) upstreamWaiters.splice(idx, 1)
+          resolveWait()
+          return true
+        }
+        const onAbort = () => { done() }
+        const timer = setTimeout(done, Math.min(20, remaining))
+        timer.unref?.()
+        signal?.addEventListener('abort', onAbort, { once: true })
+        upstreamWaiters.push(done)
+      })
     }
     signalCheck(signal)
     if (now() >= deadline) throw new ReaderError(504, 'The Miniflux request timed out.', { notSent: true })
@@ -414,7 +487,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     } catch (error) {
       if (error instanceof ReaderError) throw error
       throw new ReaderError(controller.signal.aborted ? 504 : 502, controller.signal.aborted ? 'The Miniflux request timed out.' : 'Miniflux could not be reached.', { notSent: !sent })
-    } finally { clearTimeout(timer); upstreamActive-- }
+    } finally { clearTimeout(timer); releaseUpstream() }
   }
   async function cached(s, name, path, query, signal, project) {
     const key = `${s.scope}:${name}`
@@ -597,8 +670,17 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         cursor = row.id
       }
       if (query.limit < limit) { while (hints.size >= 64) hints.delete(hints.keys().next().value); hints.set(hintKey, { limit: query.limit, until: now() + QUARANTINE_MS }) }
+      if (held.size) purge(now())
+      const hasHeld = held.size > 0
+      const scopeHeld = hasHeld && held.has(registryKey(s.scope, 0))
       return { total: raw.total, limit: query.limit, offset: 0, before_entry_id: query.before_entry_id ?? null, view, search: query.search ?? null,
-        entries: raw.entries.map(row => ({ ...entryDTO(row), uncertain: isHeld(s.scope, row.id, now()) })),
+        entries: raw.entries.map(row => {
+          const dto = entryDTO(row)
+          const uncertain = scopeHeld || (hasHeld && held.has(registryKey(s.scope, row.id)))
+          if (!dto) return { uncertain }
+          dto.uncertain = uncertain
+          return dto
+        }),
         next_cursor: raw.entries.length ? cursor : null, has_more: raw.entries.length > 0 && raw.total > raw.entries.length,
       }
     },

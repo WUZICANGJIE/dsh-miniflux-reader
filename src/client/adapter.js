@@ -1,16 +1,18 @@
 const ROOT = 'api/miniflux-reader'
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+let utf8Decoder
+const ROUTES = {
+  '/status': ['status', 'GET'], '/categories': ['categories', 'GET'], '/feeds': ['feeds', 'GET'],
+  '/configuration': ['configuration', 'GET'], '/connection-check': ['connection-check', 'GET'],
+  '/entries': ['entries', 'GET'], '/entries/status': ['status-write', 'PUT'],
+  '/entries/mark-all-read': ['mark-all-read', 'PUT'], '/summary': ['summary', 'POST']
+}
+const ARTICLE_ROUTE_RE = /^\/entries\/([1-9]\d*)(\/starred)?$/
 
 export function routeFor(path, method = 'GET') {
   const source = new URL(path, 'https://reader.invalid')
-  const routes = {
-    '/status': ['status', 'GET'], '/categories': ['categories', 'GET'], '/feeds': ['feeds', 'GET'],
-    '/configuration': ['configuration', 'GET'], '/connection-check': ['connection-check', 'GET'],
-    '/entries': ['entries', 'GET'], '/entries/status': ['status-write', 'PUT'],
-    '/entries/mark-all-read': ['mark-all-read', 'PUT'], '/summary': ['summary', 'POST']
-  }
-  let route = routes[source.pathname]
-  const article = /^\/entries\/([1-9]\d*)(\/starred)?$/.exec(source.pathname)
+  let route = ROUTES[source.pathname]
+  const article = ARTICLE_ROUTE_RE.exec(source.pathname)
   if (article) {
     route = [article[2] ? 'starred' : 'entry', article[2] ? 'PUT' : 'GET']
     source.searchParams.set('id', article[1])
@@ -51,11 +53,15 @@ export function createAdapter({ current = () => true, fetchImpl = fetch, scope =
             }
           } finally { reader.releaseLock() }
         }
-        const bytes = new Uint8Array(total)
-        let offset = 0
-        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+        let bytes
+        if (chunks.length === 1) bytes = chunks[0]
+        else {
+          bytes = new Uint8Array(total)
+          let offset = 0
+          for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+        }
         let data
-        try { data = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new Error('The reader returned an invalid response.') }
+        try { data = JSON.parse((utf8Decoder ||= new TextDecoder()).decode(bytes)) } catch { throw new Error('The reader returned an invalid response.') }
         if (!current()) throw new Error('The reader connection changed.')
         if (path === '/status' && data.configured === false) data.account_scope = 'unconfigured'
         if (data.account_scope && data.account_scope !== accountScope) {
