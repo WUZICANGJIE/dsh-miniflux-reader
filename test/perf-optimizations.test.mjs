@@ -55,8 +55,12 @@ test('boundedJSON handles single-chunk, multi-chunk, gzip, invalid UTF-8, and ov
   })
   assert.equal((await service.entries({ limit: 1 })).entries[0].title, 'Hello')
 
-  // Invalid UTF-8 inside a quoted JSON string value is rejected by fatal decoding
-  handler = async () => new Response(Buffer.concat([Buffer.from('{"ok":"'), Buffer.from([0xff]), Buffer.from('"}')]), {
+  // Invalid UTF-8 inside a valid entry title is rejected only by fatal UTF-8 decoding
+  handler = async () => new Response(Buffer.concat([
+    Buffer.from('{"total":1,"entries":[{"id":10,"title":"Hello '),
+    Buffer.from([0xff]),
+    Buffer.from('","url":"https://example.org/a","status":"unread","starred":false,"feed_id":1,"feed":{"id":1,"title":"F"}}]}')
+  ]), {
     status: 200,
     headers: { 'Content-Type': 'application/json' }
   })
@@ -161,7 +165,9 @@ test('upstream semaphore preserves strict FIFO admission order across >20ms satu
   const p6 = service.entry(6)
   // Stay saturated past the 20ms timer check before freeing slots.
   await new Promise(r => setTimeout(r, 35))
+  const drainStart = Date.now()
   while (dispatched.length < 6) {
+    assert.ok(Date.now() - drainStart < 2000, `expected 6 dispatched requests, observed ${dispatched.length}`)
     if (gates.length) gates.shift()()
     await new Promise(r => setImmediate(r))
   }
@@ -171,6 +177,44 @@ test('upstream semaphore preserves strict FIFO admission order across >20ms satu
   }
   await Promise.all([p1, p2, p3, p4, p5, p6])
   assert.deepEqual(dispatched, [1, 2, 3, 4, 5, 6])
+})
+
+test('upstream semaphore immediately cancels queued waiters when service is disposed', async t => {
+  const gates = []
+  const fakeNow = () => 1_000_000 // frozen clock
+  const holder = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-hold' }, {
+    now: fakeNow,
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => {
+      await new Promise(resolve => gates.push(resolve))
+      return new Response(JSON.stringify({ total: 0, entries: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+  })
+  const waiterService = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-waiter' }, {
+    now: fakeNow,
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => new Response(JSON.stringify({ total: 0, entries: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  t.after(async () => {
+    waiterService.dispose()
+    holder.dispose()
+    while (gates.length) gates.shift()()
+  })
+
+  const occupied = Array.from({ length: 4 }, () => holder.entries({ limit: 1 }))
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
+  const queued = waiterService.entries({ limit: 1 })
+  await new Promise(r => setImmediate(r))
+  const disposeStart = Date.now()
+  waiterService.dispose()
+  await assert.rejects(queued, err => err.status === 503 && err.notSent === true)
+  assert.ok(Date.now() - disposeStart < 200, 'dispose cancels queued waiter without waiting for slot release or 2s timeout')
+  while (gates.length) gates.shift()()
+  await Promise.all(occupied)
 })
 
 test('adapter decodes single-chunk and multi-chunk JSON responses identically', async () => {

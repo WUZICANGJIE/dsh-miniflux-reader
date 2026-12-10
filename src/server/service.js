@@ -388,6 +388,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
   let currentScope = null
   let scopeEpoch = 0
   const summaryControllers = new Set()
+  const pendingAcquires = new Set()
   const configuration = () => typeof config === 'function' ? config() : config
   const signalCheck = signal => { if (disposed || signal?.aborted) throw new ReaderError(503, 'The request was cancelled before it was sent.', { notSent: true }) }
   async function apiKey(c) {
@@ -446,6 +447,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       const cleanup = () => {
         if (timer !== null) { clearTimeout(timer); timer = null }
         signal?.removeEventListener('abort', onAbort)
+        pendingAcquires.delete(cancel)
       }
       const removeFromQueue = () => {
         const idx = upstreamWaiters.indexOf(waiter)
@@ -460,7 +462,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       }
       const schedule = () => {
         const remaining = waitUntil - now()
-        if (remaining <= 0) { cancel(); return }
+        if (disposed || remaining <= 0) { cancel(); return }
         timer = setTimeout(() => {
           timer = null
           if (!settled) schedule()
@@ -482,6 +484,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         }
       }
       upstreamWaiters.push(waiter)
+      pendingAcquires.add(cancel)
       signal?.addEventListener('abort', onAbort, { once: true })
       schedule()
     })
@@ -840,6 +843,6 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       } finally { clearTimeout(timer); summaryControllers.delete(controller); summaryActive-- }
     },
     async reset() { caches.clear(); hints.clear(); cacheEpoch++; return { ok: true } },
-    dispose() { disposed = true; for (const controller of summaryControllers) controller.abort(); caches.clear(); hints.clear(); cacheEpoch++ },
+    dispose() { disposed = true; for (const cancel of [...pendingAcquires]) cancel(); for (const controller of summaryControllers) controller.abort(); caches.clear(); hints.clear(); cacheEpoch++ },
   }
 }
