@@ -36,11 +36,11 @@ const upstreamWaiters = []
 let summaryActive = 0
 
 function releaseUpstream() {
-  upstreamActive--
   while (upstreamWaiters.length) {
-    const wake = upstreamWaiters.shift()
-    if (wake()) break
+    const waiter = upstreamWaiters.shift()
+    if (waiter.grant()) return
   }
+  upstreamActive--
 }
 
 export class ReaderError extends Error {
@@ -432,33 +432,69 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     for (const key of caches.keys()) if (key.startsWith(`${scope}:`) && (!countsOnly || !key.endsWith(':feeds'))) caches.delete(key)
   }
   async function acquire(deadline, signal) {
+    signalCheck(signal)
+    if (upstreamActive < 4 && upstreamWaiters.length === 0) {
+      if (now() >= deadline) throw new ReaderError(504, 'The Miniflux request timed out.', { notSent: true })
+      upstreamActive++
+      return
+    }
     const waitUntil = Math.min(deadline, now() + 2000)
-    while (upstreamActive >= 4) {
-      signalCheck(signal)
-      const remaining = waitUntil - now()
-      if (remaining <= 0) throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
-      await new Promise(resolveWait => {
-        let settled = false
-        const done = () => {
+    if (waitUntil - now() <= 0) throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
+    const granted = await new Promise(resolveWait => {
+      let settled = false
+      let timer = null
+      const cleanup = () => {
+        if (timer !== null) { clearTimeout(timer); timer = null }
+        signal?.removeEventListener('abort', onAbort)
+      }
+      const removeFromQueue = () => {
+        const idx = upstreamWaiters.indexOf(waiter)
+        if (idx !== -1) upstreamWaiters.splice(idx, 1)
+      }
+      const cancel = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        removeFromQueue()
+        resolveWait(false)
+      }
+      const schedule = () => {
+        const remaining = waitUntil - now()
+        if (remaining <= 0) { cancel(); return }
+        timer = setTimeout(() => {
+          timer = null
+          if (!settled) schedule()
+        }, Math.min(20, remaining))
+        timer.unref?.()
+      }
+      const onAbort = () => cancel()
+      const waiter = {
+        grant() {
           if (settled) return false
           settled = true
-          clearTimeout(timer)
-          signal?.removeEventListener('abort', onAbort)
-          const idx = upstreamWaiters.indexOf(done)
-          if (idx !== -1) upstreamWaiters.splice(idx, 1)
-          resolveWait()
+          cleanup()
+          if (disposed || signal?.aborted || now() >= deadline || now() >= waitUntil) {
+            resolveWait(false)
+            return false
+          }
+          resolveWait(true)
           return true
         }
-        const onAbort = () => { done() }
-        const timer = setTimeout(done, Math.min(20, remaining))
-        timer.unref?.()
-        signal?.addEventListener('abort', onAbort, { once: true })
-        upstreamWaiters.push(done)
-      })
+      }
+      upstreamWaiters.push(waiter)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      schedule()
+    })
+    if (granted) {
+      if (disposed || signal?.aborted || now() >= deadline) {
+        releaseUpstream()
+        signalCheck(signal)
+        throw new ReaderError(504, 'The Miniflux request timed out.', { notSent: true })
+      }
+      return
     }
     signalCheck(signal)
-    if (now() >= deadline) throw new ReaderError(504, 'The Miniflux request timed out.', { notSent: true })
-    upstreamActive++
+    throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
   }
   async function exchange(s, path, query = {}, { method = 'GET', body, deadline = now() + 15_000, signal } = {}) {
     const validGet = /^\/v1\/(?:categories|feeds|feeds\/counters|me|entries|entries\/[1-9]\d*)$/.test(path)

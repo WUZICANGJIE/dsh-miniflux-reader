@@ -55,8 +55,8 @@ test('boundedJSON handles single-chunk, multi-chunk, gzip, invalid UTF-8, and ov
   })
   assert.equal((await service.entries({ limit: 1 })).entries[0].title, 'Hello')
 
-  // Invalid UTF-8 rejected
-  handler = async () => new Response(Buffer.from([0x7b, 0xff, 0x7d]), {
+  // Invalid UTF-8 inside a quoted JSON string value is rejected by fatal decoding
+  handler = async () => new Response(Buffer.concat([Buffer.from('{"ok":"'), Buffer.from([0xff]), Buffer.from('"}')]), {
     status: 200,
     headers: { 'Content-Type': 'application/json' }
   })
@@ -109,7 +109,11 @@ test('upstream semaphore bounds concurrency to 4, wakes waiters promptly, and ho
   const ac = new AbortController()
   const running = Array.from({ length: 6 }, () => service.entries({ limit: 1 }))
   const aborted = service.entries({ limit: 1 }, { signal: ac.signal })
-  while (gates.length < 4) await new Promise(r => setImmediate(r))
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active upstream gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
   assert.equal(peak, 4)
 
   // Aborting a queued waiter fails promptly before any running slot finishes.
@@ -124,6 +128,49 @@ test('upstream semaphore bounds concurrency to 4, wakes waiters promptly, and ho
   const results = await Promise.all(running)
   assert.equal(results.length, 6)
   assert.equal(peak, 4)
+})
+
+test('upstream semaphore preserves strict FIFO admission order across >20ms saturation', async t => {
+  const dispatched = []
+  const gates = []
+  const service = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-fifo' }, {
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async (url) => {
+      const id = Number(String(url).split('/').pop())
+      dispatched.push(id)
+      await new Promise(resolve => gates.push(resolve))
+      return new Response(JSON.stringify({ id, title: `E${id}`, url: `https://example.org/${id}`, status: 'unread', starred: false, feed_id: 1, feed: { id: 1, title: 'F' }, content: '<p>ok</p>' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+  })
+  t.after(() => service.dispose())
+
+  const p1 = service.entry(1)
+  const p2 = service.entry(2)
+  const p3 = service.entry(3)
+  const p4 = service.entry(4)
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active upstream gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
+  const p5 = service.entry(5)
+  await new Promise(r => setTimeout(r, 12))
+  const p6 = service.entry(6)
+  // Stay saturated past the 20ms timer check before freeing slots.
+  await new Promise(r => setTimeout(r, 35))
+  while (dispatched.length < 6) {
+    if (gates.length) gates.shift()()
+    await new Promise(r => setImmediate(r))
+  }
+  while (gates.length) {
+    gates.shift()()
+    await new Promise(r => setImmediate(r))
+  }
+  await Promise.all([p1, p2, p3, p4, p5, p6])
+  assert.deepEqual(dispatched, [1, 2, 3, 4, 5, 6])
 })
 
 test('adapter decodes single-chunk and multi-chunk JSON responses identically', async () => {
