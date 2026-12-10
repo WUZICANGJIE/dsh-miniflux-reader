@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
+import React from 'react'
+import { createMinifluxService, parseRequestJSON, safeLink } from '../src/server/service.js'
+import { createReader } from '../src/client/reader.js'
+import { createAdapter } from '../src/client/adapter.js'
+import { primitives } from './fixtures/reader.mjs'
+import { mount, settle } from './fixtures/mount.mjs'
+import { createLibrary } from './fixtures/library.mjs'
+
+test('parseRequestJSON enforces strict duplicate/escape/nesting/syntax checks on small and large bodies', () => {
+  assert.throws(() => parseRequestJSON('{"a":1,"\\u0061":2}'), { status: 400 })
+  assert.throws(() => parseRequestJSON('{"__proto__":1,"__proto__":2}'), { status: 400 })
+  assert.throws(() => parseRequestJSON('{"a":"line1\nline2"}'), { status: 400 })
+  assert.throws(() => parseRequestJSON('"trailing\\'), { status: 400 })
+  assert.throws(() => parseRequestJSON('{"x":01}'), { status: 400 })
+  assert.throws(() => parseRequestJSON('{"x":1} extra'), { status: 400 })
+  assert.throws(() => parseRequestJSON('['.repeat(34) + ']'.repeat(34)), { status: 400 })
+  assert.deepEqual(parseRequestJSON('{"k\\"1":"v\\"1\\\\","n":-12.5e+2,"b":true,"z":null}'), { 'k"1': 'v"1\\', n: -1250, b: true, z: null })
+  const large = JSON.stringify({ entry_id: 99, prompt: '中文文章内容。'.repeat(2000), input_version: 'v1.2.3' })
+  const parsed = parseRequestJSON(large, 64 * 1024)
+  assert.equal(parsed.entry_id, 99)
+  assert.equal(parsed.prompt.length, 14000)
+})
+
+test('boundedJSON handles single-chunk, multi-chunk, gzip, invalid UTF-8, and oversized streams', async t => {
+  const payload = JSON.stringify({ total: 1, entries: [{ id: 10, title: 'Hello', url: 'https://example.org/a', status: 'unread', starred: false, feed_id: 1, feed: { id: 1, title: 'F' } }] })
+  let handler
+  const service = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-bounded' }, {
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async (...args) => handler(...args)
+  })
+  t.after(() => service.dispose())
+
+  // Multi-chunk identity stream
+  handler = async () => {
+    const bytes = Buffer.from(payload)
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 20))
+        controller.enqueue(bytes.subarray(20))
+        controller.close()
+      }
+    })
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  assert.equal((await service.entries({ limit: 1 })).entries[0].id, 10)
+
+  // Gzip stream
+  handler = async () => new Response(gzipSync(Buffer.from(payload)), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }
+  })
+  assert.equal((await service.entries({ limit: 1 })).entries[0].title, 'Hello')
+
+  // Invalid UTF-8 inside a valid entry title is rejected only by fatal UTF-8 decoding
+  handler = async () => new Response(Buffer.concat([
+    Buffer.from('{"total":1,"entries":[{"id":10,"title":"Hello '),
+    Buffer.from([0xff]),
+    Buffer.from('","url":"https://example.org/a","status":"unread","starred":false,"feed_id":1,"feed":{"id":1,"title":"F"}}]}')
+  ]), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' }
+  })
+  await assert.rejects(service.entries({ limit: 1 }), { status: 502 })
+
+  // Oversized chunked identity stream without Content-Length triggers response_too_large shrink
+  let cancelled = false
+  handler = async () => {
+    const chunk = Buffer.alloc(1024 * 1024, 97)
+    let sent = 0
+    const body = new ReadableStream({
+      pull(controller) {
+        if (sent++ < 4) controller.enqueue(chunk)
+        else controller.close()
+      },
+      cancel() { cancelled = true }
+    })
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  await assert.rejects(service.entries({ limit: 1 }), err => err.status === 502 && err.code === 'response_too_large')
+  assert.equal(cancelled, true)
+})
+
+test('safeLink strips secret query and hash parameters while preserving safe parts', () => {
+  assert.equal(safeLink('https://example.org/posts/1'), 'https://example.org/posts/1')
+  assert.equal(safeLink('https://example.org/posts/1?ok=1&token=secret&api_key=abc&page=2'), 'https://example.org/posts/1?ok=1&page=2')
+  assert.equal(safeLink('https://example.org/posts/1#section-2'), 'https://example.org/posts/1#section-2')
+  assert.equal(safeLink('https://example.org/posts/1#id_token=secret&state=1'), 'https://example.org/posts/1')
+  assert.equal(safeLink('javascript:alert(1)'), '')
+  assert.equal(safeLink('https://user:pass@example.org/'), '')
+})
+
+test('upstream semaphore bounds concurrency to 4, wakes waiters promptly, and honors abort', async t => {
+  let active = 0
+  let peak = 0
+  const payload = Buffer.from(JSON.stringify({ total: 1, entries: [{ id: 1, title: 'A', url: 'https://example.org/1', status: 'unread', starred: false, feed_id: 1, feed: { id: 1, title: 'F' } }] }))
+  const gates = []
+  const service = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem' }, {
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => {
+      active++
+      peak = Math.max(peak, active)
+      await new Promise(resolve => gates.push(resolve))
+      active--
+      return new Response(payload, { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+  })
+  t.after(() => service.dispose())
+
+  const ac = new AbortController()
+  const running = Array.from({ length: 6 }, () => service.entries({ limit: 1 }))
+  const aborted = service.entries({ limit: 1 }, { signal: ac.signal })
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active upstream gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
+  assert.equal(peak, 4)
+
+  // Aborting a queued waiter fails promptly before any running slot finishes.
+  ac.abort()
+  await assert.rejects(aborted, err => err.status === 503 && err.notSent === true)
+
+  while (gates.length) {
+    const release = gates.shift()
+    release()
+    await new Promise(r => setImmediate(r))
+  }
+  const results = await Promise.all(running)
+  assert.equal(results.length, 6)
+  assert.equal(peak, 4)
+})
+
+test('upstream semaphore preserves strict FIFO admission order across >20ms saturation', async t => {
+  const dispatched = []
+  const gates = []
+  const service = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-fifo' }, {
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async (url) => {
+      const id = Number(String(url).split('/').pop())
+      dispatched.push(id)
+      await new Promise(resolve => gates.push(resolve))
+      return new Response(JSON.stringify({ id, title: `E${id}`, url: `https://example.org/${id}`, status: 'unread', starred: false, feed_id: 1, feed: { id: 1, title: 'F' }, content: '<p>ok</p>' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+  })
+  t.after(() => service.dispose())
+
+  const p1 = service.entry(1)
+  const p2 = service.entry(2)
+  const p3 = service.entry(3)
+  const p4 = service.entry(4)
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active upstream gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
+  const p5 = service.entry(5)
+  await new Promise(r => setTimeout(r, 12))
+  const p6 = service.entry(6)
+  // Stay saturated past the 20ms timer check before freeing slots.
+  await new Promise(r => setTimeout(r, 35))
+  const drainStart = Date.now()
+  while (dispatched.length < 6) {
+    assert.ok(Date.now() - drainStart < 2000, `expected 6 dispatched requests, observed ${dispatched.length}`)
+    if (gates.length) gates.shift()()
+    await new Promise(r => setImmediate(r))
+  }
+  while (gates.length) {
+    gates.shift()()
+    await new Promise(r => setImmediate(r))
+  }
+  await Promise.all([p1, p2, p3, p4, p5, p6])
+  assert.deepEqual(dispatched, [1, 2, 3, 4, 5, 6])
+})
+
+test('upstream semaphore immediately cancels queued waiters when service is disposed', async t => {
+  const gates = []
+  const fakeNow = () => 1_000_000 // frozen clock
+  const holder = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-hold' }, {
+    now: fakeNow,
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => {
+      await new Promise(resolve => gates.push(resolve))
+      return new Response(JSON.stringify({ total: 0, entries: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+  })
+  const waiterService = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-sem-waiter' }, {
+    now: fakeNow,
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => new Response(JSON.stringify({ total: 0, entries: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  t.after(async () => {
+    waiterService.dispose()
+    holder.dispose()
+    while (gates.length) gates.shift()()
+  })
+
+  const occupied = Array.from({ length: 4 }, () => holder.entries({ limit: 1 }))
+  const waitStart = Date.now()
+  while (gates.length < 4) {
+    assert.ok(Date.now() - waitStart < 2000, `expected 4 active gates, observed ${gates.length}`)
+    await new Promise(r => setImmediate(r))
+  }
+  const queued = waiterService.entries({ limit: 1 })
+  await new Promise(r => setImmediate(r))
+  const disposeStart = Date.now()
+  waiterService.dispose()
+  await assert.rejects(queued, err => err.status === 503 && err.notSent === true)
+  assert.ok(Date.now() - disposeStart < 200, 'dispose cancels queued waiter without waiting for slot release or 2s timeout')
+  while (gates.length) gates.shift()()
+  await Promise.all(occupied)
+})
+
+test('adapter decodes single-chunk and multi-chunk JSON responses identically', async () => {
+  const bytes = Buffer.from(JSON.stringify({ ok: true, items: [1, 2, 3] }))
+  const single = createAdapter({ fetchImpl: async () => new Response(bytes, { status: 200 }) })
+  assert.deepEqual(await single.request('/status'), { ok: true, items: [1, 2, 3] })
+
+  const multi = createAdapter({
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(c) {
+        c.enqueue(bytes.subarray(0, 7))
+        c.enqueue(bytes.subarray(7))
+        c.close()
+      }
+    }), { status: 200 })
+  })
+  assert.deepEqual(await multi.request('/status'), { ok: true, items: [1, 2, 3] })
+})
+
+test('HTML parser, safeHref, decodeEntities, articleText, and normalizeSearch preserve security and output', () => {
+  const I = createReader(React, primitives).internals
+  // safeHref edge cases
+  assert.equal(I.safeHref('https://example.org/a?x=1&amp;y=2'), 'https://example.org/a?x=1&y=2')
+  assert.equal(I.safeHref('  \t\n H\rT\tT\nP&#x73;://example.org/path  '), 'H\rT\tT\nPs://example.org/path')
+  assert.equal(I.safeHref('&#x6a;avascript:alert(1)'), '')
+  assert.equal(I.safeHref('data:text/html,<script>alert(1)</script>'), '')
+  assert.equal(I.safeHref('ftp://example.org/file'), '')
+  assert.equal(I.safeHref('/relative/path'), '')
+  assert.equal(I.safeHref('😀https://example.org/'), '')
+
+  // decodeEntities fast path & entities
+  assert.equal(I.decodeEntities('plain text without ampersand'), 'plain text without ampersand')
+  assert.equal(I.decodeEntities('A &amp; B &mdash; &#x2605; &#0;'), 'A & B — ★ &#0;')
+
+  // parseArticleHtml: attribute allowlist, dropped subtrees, implied ends, tables
+  const html = [
+    '<div class="evil" style="color:red" onclick="x()"><p class="lead">First<p>Second',
+    '<a href="https://example.org/ok" class="btn" onclick="bad()">Link</a>',
+    '<img src="/pic.png" alt="A &amp; B" width="9999">',
+    '<time datetime="2026-11-12" class="t">Nov 12</time>',
+    '<script>var x = "<p>ignored</p>";</script>',
+    '<ul><li>One<li>Two</ul>',
+    '<dl><dt>Term<dd>Def</dl>',
+    '<table><tr><td colspan="2" rowspan="3" style="width:1px">Cell</td></tr></table></div>'
+  ].join('')
+  const ast = I.parseArticleHtml(html, 'https://news.example.org/feed')
+  assert.equal(ast[0].tag, 'div')
+  assert.deepEqual(ast[0].attrs, {})
+  const children = ast[0].children
+  assert.equal(children[0].tag, 'p')
+  assert.equal(children[0].children[0].value, 'First')
+  assert.equal(children[1].tag, 'p')
+  assert.equal(children[1].children[0].value, 'Second')
+  assert.equal(children[1].children[1].tag, 'a')
+  assert.deepEqual(children[1].children[1].attrs, { href: 'https://example.org/ok' })
+  assert.equal(children[1].children[2].type, 'image')
+  assert.equal(children[1].children[2].src, 'https://news.example.org/pic.png')
+  assert.equal(children[1].children[2].alt, 'A & B')
+  assert.equal(children[1].children[3].tag, 'time')
+  assert.deepEqual(children[1].children[3].attrs, { dateTime: '2026-11-12' })
+  const ul = children[2]
+  assert.equal(ul.tag, 'ul')
+  assert.equal(ul.children.length, 2)
+  const dl = children[3]
+  assert.equal(dl.tag, 'dl')
+  assert.equal(dl.children.length, 2)
+  const table = children[4]
+  assert.equal(table.tag, 'table')
+  assert.equal(table.children[0].tag, 'tbody')
+  assert.deepEqual(table.children[0].children[0].children[0].attrs, { colSpan: 2, rowSpan: 3 })
+
+  // articleText
+  const text = I.articleText('<p>Alpha</p><p>Beta<br>Gamma</p>').text
+  assert.equal(text, 'Alpha\n\nBeta\nGamma')
+
+  // normalizeSearch surrogate-safe 200 code-point bound
+  const emojis = '😀'.repeat(205)
+  const normalized = I.normalizeSearch('\x00  ' + emojis + '\u2028')
+  assert.equal(Array.from(normalized).length, 200)
+  assert.equal(normalized, '😀'.repeat(200))
+})
+
+test('date formatting preserves output across relative ages and day-boundary transitions', () => {
+  const I = createReader(React, primitives).internals
+  I.applyLocale('en')
+  const day1 = new Date(2026, 10, 12, 12, 0, 0).getTime()
+  const day2 = new Date(2026, 10, 13, 12, 0, 0).getTime()
+  const nov11 = new Date(2026, 10, 11, 10, 30, 0).toISOString()
+  const nov12 = new Date(2026, 10, 12, 11, 55, 0).toISOString()
+  const lastYear = new Date(2025, 4, 3, 8, 5, 0).toISOString()
+
+  assert.equal(I.formatDate(lastYear), '2025-05-03')
+  assert.equal(I.formatDateTime(lastYear), '2025-05-03 08:05')
+  assert.equal(I.formatListDate(nov12, day1), '5 min ago')
+  assert.equal(I.formatListDate(nov11, day1), 'Yesterday')
+  // Moving now to the next day must invalidate the cached day boundary.
+  assert.equal(I.formatListDate(nov11, day2), '11-11')
+  assert.equal(I.formatListDate(lastYear, day2), '2025-05-03')
+  assert.equal(I.formatListDate('not-a-date', day1), '')
+})
+
+test('ReaderView region memoization isolates ArticleRegion, ListRegion, and Sidebar CategoryBlock renders', async t => {
+  const source = await readFile(new URL('../src/client/reader.js', import.meta.url), 'utf8')
+  globalThis.__PERF_REG__ = { article: 0, list: 0, sidebar: 0, category: 0 }
+  t.after(() => { delete globalThis.__PERF_REG__ })
+  const instrumented = source
+    .replace(/(function ArticleRegion\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.article++;')
+    .replace(/(function ListRegion\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.list++;')
+    .replace(/(function SidebarRegion\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.sidebar++;')
+    .replace(/(function CategoryBlock\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.category++;')
+    .replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))
+  const { createReader: loadInst } = await import('data:text/javascript;base64,' + Buffer.from(instrumented).toString('base64'))
+  const I = loadInst(React, primitives).internals
+  I.applyLocale('en')
+
+  const lib = createLibrary({ count: 10, newest: 500 })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'memo-test' }, autoRead: 'off' })
+  t.after(() => store.dispose())
+  await store.init()
+  await store.openEntry(500)
+  const categories = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, title: `Cat ${i + 1}`, unread_count: 5 }))
+  const feeds = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, category_id: (i % 10) + 1, title: `Feed ${i + 1}`, unread_count: 1 }))
+  const actions = I.createReaderActions({ store })
+  let state = { ...store.getState(), categories, feeds }
+  const render = () => React.createElement(I.ReaderView, { state, actions, layout: 'wide' })
+  const m = await mount(render())
+  t.after(() => m.unmount())
+
+  // 1. Unrelated list/pending update skips ArticleRegion and SidebarRegion.
+  globalThis.__PERF_REG__ = { article: 0, list: 0, sidebar: 0, category: 0 }
+  state = { ...state, remaining: state.remaining + 1, pending: { 499: { read: 1 } } }
+  await settle(() => m.root.render(render()))
+  assert.equal(globalThis.__PERF_REG__.article, 0)
+  assert.equal(globalThis.__PERF_REG__.sidebar, 0)
+  assert.equal(globalThis.__PERF_REG__.list, 1)
+
+  // 2. Collapsing one category skips ListRegion, ArticleRegion, and the 9 untouched CategoryBlocks.
+  globalThis.__PERF_REG__ = { article: 0, list: 0, sidebar: 0, category: 0 }
+  state = { ...state, collapsedCategories: [1] }
+  await settle(() => m.root.render(render()))
+  assert.equal(globalThis.__PERF_REG__.list, 0)
+  assert.equal(globalThis.__PERF_REG__.article, 0)
+  assert.equal(globalThis.__PERF_REG__.sidebar, 1)
+  assert.equal(globalThis.__PERF_REG__.category, 1)
+
+  // 3. Summary update skips ListRegion and SidebarRegion.
+  globalThis.__PERF_REG__ = { article: 0, list: 0, sidebar: 0, category: 0 }
+  state = { ...state, articleSummary: { status: 'done', entryId: 500, text: '- Bullet.' } }
+  await settle(() => m.root.render(render()))
+  assert.equal(globalThis.__PERF_REG__.list, 0)
+  assert.equal(globalThis.__PERF_REG__.sidebar, 0)
+  assert.equal(globalThis.__PERF_REG__.article, 1)
+
+  // 4. Locale switch re-renders all three regions so translated labels apply immediately.
+  globalThis.__PERF_REG__ = { article: 0, list: 0, sidebar: 0, category: 0 }
+  I.applyLocale('zh')
+  t.after(() => I.applyLocale('en'))
+  await settle(() => m.root.render(render()))
+  assert.equal(globalThis.__PERF_REG__.sidebar, 1)
+  assert.equal(globalThis.__PERF_REG__.list, 1)
+  assert.equal(globalThis.__PERF_REG__.article, 1)
+  assert.match(m.$('[data-sidebar-item="all"]').textContent, /全部订阅/)
+})
+
+test('scroll crossing checks avoid redundant visibilityProbe calls per candidate', async t => {
+  const I = createReader(React, primitives).internals
+  const lib = createLibrary({ count: 50, newest: 1000 })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'probe-test' }, isVisible: () => true })
+  t.after(() => store.dispose())
+  await store.init()
+  store.resetScrollEvidence(true)
+  const batch = store.getState().entries.slice(0, 10).map(e => e.id)
+  for (const id of batch) store.noteExposed(id)
+  let probes = 0
+  const release = store.registerListVisibility(() => { probes++; return true })
+  t.after(release)
+  store.noteScrollCrossings(batch, store.getState().queryGeneration)
+  // 1 batch-level check + 10 candidate checks + 1 scheduleAutomatic check = 12 (previously 22).
+  assert.equal(probes, 12)
+  assert.equal(store.getScrollBounds().candidates, 10)
+})

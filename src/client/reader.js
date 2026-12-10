@@ -615,15 +615,12 @@ const KEY_LINE_PX = 48
 const streamStart = () => ({ lastScannedCursor: null, loadingMore: false, exhausted: false, loadMoreError: null, baseIndex: 0, remaining: 0, refreshing: false, refreshError: null })
 
 /** Search text as the backend accepts it: printable, trimmed, at most MAX_SEARCH_CHARS. */
+const SEARCH_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g
 const normalizeSearch = value => {
   if (typeof value !== 'string') return ''
-  const printable = Array.from(value)
-    .map(char => {
-      const code = char.codePointAt(0)
-      return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029 ? ' ' : char
-    })
-    .join('')
-  return Array.from(printable.trim()).slice(0, MAX_SEARCH_CHARS).join('').trim()
+  const trimmed = value.replace(SEARCH_CONTROL_RE, ' ').trim()
+  if (trimmed.length <= MAX_SEARCH_CHARS) return trimmed
+  return Array.from(trimmed).slice(0, MAX_SEARCH_CHARS).join('').trim()
 }
 
 /** A stored list of folded category ids: positive integers, unique, bounded. */
@@ -754,9 +751,28 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   // settlement, so GET flags cannot consume slots needed by a late rejection.
   let reservedWriteIds = []
 
+  let indexedEntries = null
+  const entryIndex = new Map()
+  const syncEntryIndex = () => {
+    if (indexedEntries === state.entries) return
+    indexedEntries = state.entries
+    entryIndex.clear()
+    for (let i = 0; i < indexedEntries.length; i += 1) entryIndex.set(indexedEntries[i].id, i)
+  }
+  const entryIndexOf = id => {
+    syncEntryIndex()
+    const idx = entryIndex.get(id)
+    return idx === undefined ? -1 : idx
+  }
+  const entryById = id => {
+    syncEntryIndex()
+    const idx = entryIndex.get(id)
+    return idx === undefined ? undefined : indexedEntries[idx]
+  }
+
   const liveScopeMatches = () => scopeKeyOf(readScope()) === state.scopeKey
   const entryUncertain = id => unconfirmedWrites.has(id) || overrides.get(id)?.uncertain ||
-    state.entries.some(entry => entry.id === id && entry.uncertain === true) || (state.article?.id === id && state.article.uncertain === true)
+    entryById(id)?.uncertain === true || (state.article?.id === id && state.article.uncertain === true)
 
   const countPending = (ids, field, delta) => {
     const next = { ...state.pending }
@@ -770,6 +786,11 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   }
 
   const withErrors = (ids, message) => {
+    if (!message) {
+      let hasAny = false
+      for (const id of ids) if (Object.hasOwn(state.writeErrors, id)) { hasAny = true; break }
+      if (!hasAny) return state.writeErrors
+    }
     const next = { ...state.writeErrors }
     for (const id of ids) {
       if (message) next[id] = message
@@ -777,9 +798,21 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     }
     // Numeric object keys are ID-sorted, not insertion ordered. Never evict the
     // change we are reporting (or the selected article) merely because its ID is low.
-    while (Object.keys(next).length > MAX_RETAINED_ENTRIES) {
-      const key = Object.keys(next).find(key => !ids.includes(Number(key)) && Number(key) !== state.selectedId) || Object.keys(next)[0]
-      delete next[key]
+    const keys = Object.keys(next)
+    if (keys.length > MAX_RETAINED_ENTRIES) {
+      const keep = new Set(ids)
+      let extra = keys.length - MAX_RETAINED_ENTRIES
+      for (const key of keys) {
+        if (extra <= 0) break
+        const num = Number(key)
+        if (!keep.has(num) && num !== state.selectedId) { delete next[key]; extra -= 1 }
+      }
+      if (extra > 0) {
+        for (const key of Object.keys(next)) {
+          if (extra <= 0) break
+          delete next[key]; extra -= 1
+        }
+      }
     }
     return next
   }
@@ -1028,13 +1061,15 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     }, AUTO_RETRY_DELAY)
   }
 
-  const automaticAllowed = () => !disposed && !bulkActive && !accountHeld() && state.status === 'ready' && liveScopeMatches() && state.autoRead === 'scroll' && listVisible && isVisible() && visibilityProbe() && userIntent.size < MAX_INTENT_ENTRIES
+  const automaticBaseAllowed = () => !disposed && !bulkActive && !accountHeld() && state.status === 'ready' && liveScopeMatches() && state.autoRead === 'scroll' && listVisible && isVisible() && userIntent.size < MAX_INTENT_ENTRIES
+  const automaticAllowed = () => automaticBaseAllowed() && visibilityProbe()
   const candidateAllowed = (id, proof, ownPending = false) => {
     if (!exposed.has(id)) return false
-    const entry = state.entries.find(e => e.id === id)
-    return automaticAllowed() && proof.query === state.queryGeneration && proof.epoch === evidenceEpoch &&
-      visibilityProbe(id) && entry?.status === 'unread' && entry.uncertain !== true && !unconfirmedWrites.has(id) && !overrides.get(id)?.uncertain &&
-      !suppressed.has(id) && (userIntent.get(id) || 0) <= proof.intent && (state.pending[id]?.read || 0) <= (ownPending ? 1 : 0)
+    const entry = entryById(id)
+    return proof.query === state.queryGeneration && proof.epoch === evidenceEpoch &&
+      entry?.status === 'unread' && entry.uncertain !== true && !unconfirmedWrites.has(id) && !overrides.get(id)?.uncertain &&
+      !suppressed.has(id) && (userIntent.get(id) || 0) <= proof.intent && (state.pending[id]?.read || 0) <= (ownPending ? 1 : 0) &&
+      automaticBaseAllowed() && visibilityProbe(id)
   }
   const scheduleAutomatic = () => {
     if (autoTimer !== null || automaticBatch || !candidates.size || !automaticAllowed()) return
@@ -1062,7 +1097,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     return true
   }
 
-  const onPage = id => state.entries.some(entry => entry.id === id)
+  const onPage = id => entryIndexOf(id) !== -1
 
   const markSeen = (entryId, fromList = false) => {
     const id = positiveId(entryId)
@@ -1316,7 +1351,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
 
   /** The row after *id* in the current list, or null. */
   const rowAfter = id => {
-    const index = state.entries.findIndex(entry => entry.id === id)
+    const index = entryIndexOf(id)
     return index >= 0 && index + 1 < state.entries.length ? state.entries[index + 1] : null
   }
 
@@ -1533,6 +1568,8 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       bulkRun = null
       suppressed.clear()
       userIntent.clear()
+      indexedEntries = null
+      entryIndex.clear()
       listeners.clear()
     },
 
@@ -1618,7 +1655,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
      *  Returns the id it opened, or null. */
     openAdjacent(step) {
       if (disposed || state.status !== 'ready' || !state.entries.length || (step !== 1 && step !== -1)) return null
-      const index = state.entries.findIndex(entry => entry.id === state.selectedId)
+      const index = entryIndexOf(state.selectedId)
       const target = index < 0
         ? state.entries[Math.min(state.entries.length - 1, Math.max(0, viewportStart - state.baseIndex))]
         : state.entries[index + step]
@@ -1763,7 +1800,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       if (disposed) return Promise.resolve({ status: 'stale' })
       const id = positiveId(entryId)
       if (id === null) return Promise.resolve({ status: 'refused' })
-      const entry = state.entries.find(item => item.id === id)
+      const entry = entryById(id)
       const queryGeneration = clickQueryGeneration
       const scopeAtClick = scopeGeneration
       const clickedAtSeq = writeSeq
@@ -1797,7 +1834,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       const read = writeStatus([id], 'read', {
         filter: target => clickQueryGeneration === queryGeneration && userIntent.get(target) === intent &&
           !(overrides.get(target)?.seq > clickedAtSeq && overrides.get(target)?.status === 'read') &&
-          !state.entries.some(item => item.id === target && item.status === 'read')
+          entryById(target)?.status !== 'read'
       })
       return Promise.all([body, read]).then(([, result]) => result)
     },
@@ -2097,7 +2134,9 @@ const ENTITY_RE = /&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31}
 /** Decode the entities a feed actually uses. Run BEFORE any scheme check, so a target spelled
  *  with an encoded character is tested as what it decodes to. */
 function decodeEntities(value) {
-  return String(value).replace(ENTITY_RE, (whole, body) => {
+  const text = String(value)
+  if (text.indexOf('&') === -1) return text
+  return text.replace(ENTITY_RE, (whole, body) => {
     if (body.charCodeAt(0) === 35) {
       const hex = body[1] === 'x' || body[1] === 'X'
       const code = hex ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
@@ -2127,27 +2166,30 @@ function safeHref(value) {
   // Strip every character a browser ignores while sniffing a scheme (whitespace, C0/C1
   // controls, line separators). Written as a code-point test rather than a regex class so
   // no invisible character has to survive in this source file.
-  const sniffed = Array.from(decoded)
-    .filter(char => {
-      const code = char.codePointAt(0)
-      return !(code <= 0x20 || (code >= 0x7f && code <= 0xa0) || code === 0x2028 || code === 0x2029)
-    })
-    .join('')
-  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(sniffed)
-  if (!scheme) return ''
-  return /^https?$/i.test(scheme[1]) ? decoded.trim() : ''
+  let scheme = ''
+  for (let i = 0; i < decoded.length; i += 1) {
+    const code = decoded.charCodeAt(i)
+    if (code <= 0x20 || (code >= 0x7f && code <= 0xa0) || code === 0x2028 || code === 0x2029) continue
+    if (code === 58) return scheme === 'http' || scheme === 'https' ? decoded.trim() : ''
+    if (scheme.length >= 5) return ''
+    const lower = code >= 65 && code <= 90 ? code + 32 : code
+    if (lower < 97 || lower > 122) return ''
+    scheme += String.fromCharCode(lower)
+  }
+  return ''
 }
 
 /** Image targets have an independent policy from user-activated external links. */
 function safeImageSrc(value, sourceUrl) {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return ''
   try {
+    const decoded = decodeEntities(value)
     let url
     try {
-      url = new URL(decodeEntities(value))
+      url = new URL(decoded)
     } catch {
       if (typeof sourceUrl !== 'string' || sourceUrl.length > 2048) return ''
-      url = new URL(decodeEntities(value), sourceUrl)
+      url = new URL(decoded, sourceUrl)
     }
     if (url.href.length > 2048 || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''
     // WHATWG URL normalizes hex/octal/short IPv4 and compressed/mapped IPv6 before checking.
@@ -2230,18 +2272,32 @@ function findRawTextEnd(source, from, name) {
 
 const TAG_NAME_RE = /^([a-zA-Z][a-zA-Z0-9:._-]*)/
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*("([^"]*)"|'([^']*)'|([^\s"'`=<>]+)))?/g
+const SELF_CLOSING_RE = /\/\s*$/
+const ATTR_TAGS = new Set(['a', 'img', 'td', 'th', 'time'])
+const EMPTY_ATTRS = Object.freeze({})
+const isPTag = tag => tag === 'p'
+const isLiTag = tag => tag === 'li'
+const isDtOrDdTag = tag => tag === 'dt' || tag === 'dd'
 
-function parseTag(raw) {
+function parseTag(raw, wantAttrs = true) {
   const matched = TAG_NAME_RE.exec(raw)
   if (!matched) return null
+  const name = matched[1].toLowerCase()
+  const nameLen = matched[0].length
+  const selfClosing = raw.charCodeAt(raw.length - 1) === 47
+    ? true
+    : raw.indexOf('/', nameLen) !== -1 && SELF_CLOSING_RE.test(raw)
+  if (!wantAttrs || nameLen >= raw.length || !ATTR_TAGS.has(name)) {
+    return { name, attrs: EMPTY_ATTRS, selfClosing }
+  }
   const attrs = {}
-  ATTR_RE.lastIndex = matched[0].length
+  ATTR_RE.lastIndex = nameLen
   let attr
   while ((attr = ATTR_RE.exec(raw)) !== null) {
     attrs[attr[1].toLowerCase()] = attr[3] ?? attr[4] ?? attr[5] ?? ''
     if (ATTR_RE.lastIndex <= attr.index) break
   }
-  return { name: matched[1].toLowerCase(), attrs, selfClosing: /\/\s*$/.test(raw) }
+  return { name, attrs, selfClosing }
 }
 
 /**
@@ -2258,6 +2314,10 @@ function parseArticleHtml(html, sourceUrl) {
   // Each entry remembers the element its content goes into (its own node, else its parent's).
   const stack = [{ tag: '#root', node: root, dropped: false, parent: root }]
   let droppedDepth = 0
+  let openP = 0
+  let openLi = 0
+  let openDtDd = 0
+  let hasTable = false
   let nodeBudget = MAX_NODES
   let textBudget = MAX_TEXT_CHARS
 
@@ -2285,10 +2345,23 @@ function parseArticleHtml(html, sourceUrl) {
     addChild({ type: 'text', value })
   }
 
+  const pushEntry = entry => {
+    stack.push(entry)
+    if (entry.dropped) droppedDepth += 1
+    const tag = entry.tag
+    if (tag === 'p') openP += 1
+    else if (tag === 'li') openLi += 1
+    else if (tag === 'dt' || tag === 'dd') openDtDd += 1
+  }
+
   const popTo = index => {
     while (stack.length > index) {
       const entry = stack.pop()
       if (entry.dropped) droppedDepth -= 1
+      const tag = entry.tag
+      if (tag === 'p') openP -= 1
+      else if (tag === 'li') openLi -= 1
+      else if (tag === 'dt' || tag === 'dd') openDtDd -= 1
     }
   }
 
@@ -2310,9 +2383,9 @@ function parseArticleHtml(html, sourceUrl) {
   // Unclosed <p>/<li>/<dt>/<dd> are siblings in HTML, not ever deeper nesting.
   const impliedEnd = name => {
     if (droppedDepth > 0) return
-    if (CLOSES_P.has(name)) closeImplied(tag => tag === 'p', P_SCOPE)
-    if (name === 'li') closeImplied(tag => tag === 'li', ITEM_SCOPE)
-    else if (name === 'dt' || name === 'dd') closeImplied(tag => tag === 'dt' || tag === 'dd', ITEM_SCOPE)
+    if (openP > 0 && CLOSES_P.has(name)) closeImplied(isPTag, P_SCOPE)
+    if (name === 'li') { if (openLi > 0) closeImplied(isLiTag, ITEM_SCOPE) }
+    else if (name === 'dt' || name === 'dd') { if (openDtDd > 0) closeImplied(isDtOrDdTag, ITEM_SCOPE) }
   }
 
   const openVoid = (name, attrs) => {
@@ -2330,35 +2403,36 @@ function parseArticleHtml(html, sourceUrl) {
   while (cursor < source.length) {
     const open = source.indexOf('<', cursor)
     if (open === -1) {
-      addText(source.slice(cursor))
+      if (droppedDepth === 0 && textBudget > 0) addText(source.slice(cursor))
       break
     }
-    if (open > cursor) addText(source.slice(cursor, open))
+    if (open > cursor && droppedDepth === 0 && textBudget > 0) addText(source.slice(cursor, open))
     // As in HTML, '<' opens markup only before a letter, '/', '!' or '?'. Otherwise it is text:
     // "a < b, isn't it" must not start a tag whose quote then swallows the rest of the body.
-    if (!/[A-Za-z/!?]/.test(source[open + 1] || '')) {
+    const nextCode = source.charCodeAt(open + 1)
+    if (!((nextCode >= 65 && nextCode <= 90) || (nextCode >= 97 && nextCode <= 122) || nextCode === 47 || nextCode === 33 || nextCode === 63)) {
       addText('<')
       cursor = open + 1
       continue
     }
-    if (source.startsWith('<!--', open)) {
-      const end = source.indexOf('-->', open + 4)
-      cursor = end === -1 ? source.length : end + 3
-      continue
-    }
-    if (source.startsWith('<![', open)) {
-      const end = source.indexOf(']]>', open + 3)
-      cursor = end === -1 ? source.length : end + 3
-      continue
-    }
-    if (source.startsWith('<!', open) || source.startsWith('<?', open)) {
+    if (nextCode === 33 || nextCode === 63) {
+      if (source.startsWith('<!--', open)) {
+        const end = source.indexOf('-->', open + 4)
+        cursor = end === -1 ? source.length : end + 3
+        continue
+      }
+      if (source.startsWith('<![', open)) {
+        const end = source.indexOf(']]>', open + 3)
+        cursor = end === -1 ? source.length : end + 3
+        continue
+      }
       const end = source.indexOf('>', open)
       cursor = end === -1 ? source.length : end + 1
       continue
     }
     const end = findTagEnd(source, open)
     if (end === -1) {
-      addText(source.slice(open))
+      if (droppedDepth === 0 && textBudget > 0) addText(source.slice(open))
       break
     }
     const raw = source.slice(open + 1, end)
@@ -2367,12 +2441,12 @@ function parseArticleHtml(html, sourceUrl) {
       addText('<>')
       continue
     }
-    if (raw[0] === '/') {
+    if (raw.charCodeAt(0) === 47) {
       const closing = TAG_NAME_RE.exec(raw.slice(1))
       if (closing) closeTag(closing[1].toLowerCase())
       continue
     }
-    const tag = parseTag(raw)
+    const tag = parseTag(raw, droppedDepth === 0)
     if (!tag) {
       addText('<' + raw + '>')
       continue
@@ -2390,22 +2464,22 @@ function parseArticleHtml(html, sourceUrl) {
     if (DROP_SUBTREE.has(tag.name)) {
       // Past the cap only the outermost dropped subtree is tracked; inside it nothing renders.
       if (stack.length >= MAX_OPEN_TAGS && droppedDepth > 0) continue
-      stack.push({ tag: tag.name, node: null, dropped: true, parent })
-      droppedDepth += 1
+      pushEntry({ tag: tag.name, node: null, dropped: true, parent })
       continue
     }
     if (stack.length >= MAX_OPEN_TAGS) continue
     const mapped = droppedDepth > 0 ? null : approvedTag(tag.name)
     if (!mapped || stack.length > MAX_DEPTH) {
-      stack.push({ tag: tag.name, node: null, dropped: false, parent })
+      pushEntry({ tag: tag.name, node: null, dropped: false, parent })
       continue
     }
+    if (mapped === 'table') hasTable = true
     const node = { type: 'element', tag: mapped, attrs: pickAttributes(tag.name, tag.attrs), children: [] }
     const added = addChild(node) ? node : null
-    stack.push({ tag: tag.name, node: added, dropped: false, parent: added || parent })
+    pushEntry({ tag: tag.name, node: added, dropped: false, parent: added || parent })
   }
 
-  normalizeTables(root)
+  if (hasTable) normalizeTables(root)
 
   return root.children
 }
@@ -2540,11 +2614,12 @@ const SUMMARY_TIMEOUT_MS = 70000
 const MAX_SUMMARIES = 16
 const MAX_ACTIVE_SUMMARIES = 3
 
+const TEXT_BLOCK_TAGS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote',
+  'pre', 'tr', 'figure', 'figcaption', 'dt', 'dd', 'caption', 'table'])
+
 /** Collapse a parsed body into readable plain text: block elements become line breaks, inline
  *  text is joined, and images contribute their alt text. No markup reaches the model. */
 function nodesToText(nodes, out = []) {
-  const BLOCKS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote',
-    'pre', 'tr', 'figure', 'figcaption', 'dt', 'dd', 'caption', 'table'])
   for (const node of nodes) {
     if (node.type === 'text') {
       out.push(node.value)
@@ -2558,7 +2633,7 @@ function nodesToText(nodes, out = []) {
       out.push('\n')
       continue
     }
-    const block = BLOCKS.has(node.tag)
+    const block = TEXT_BLOCK_TAGS.has(node.tag)
     if (block) out.push('\n')
     nodesToText(node.children, out)
     if (block) out.push('\n')
@@ -2599,18 +2674,11 @@ function stripMarkers(text) {
  * Before this, `title` and `feed_title` were printed above the block with their newlines
  * intact, which let a feed write what looked like its own instruction lines.
  */
+const UNTRUSTED_LINE_RE = /[\x00-\x1f\x7f\x85\u2028\u2029]/g
 function untrustedLine(value, limit = 300) {
   if (typeof value === 'number' && Number.isFinite(value)) value = String(value)
   if (typeof value !== 'string' || !value) return ''
-  const flattened = Array.from(value)
-    .map(char => {
-      const code = char.codePointAt(0)
-      // Any control character or line/paragraph separator becomes a space.
-      return code <= 0x1f || code === 0x7f || code === 0x85 || code === 0x2028 || code === 0x2029
-        ? ' '
-        : char
-    })
-    .join('')
+  const flattened = value.replace(UNTRUSTED_LINE_RE, ' ')
   return stripMarkers(flattened).replace(/\s+/g, ' ').trim().slice(0, limit)
 }
 
@@ -2897,16 +2965,48 @@ function ViewSwitcher({ view, onChange, fullWidth = false }) {
   })
 }
 
+const EMPTY_LIST = Object.freeze([])
+const entriesIndexCache = new WeakMap()
+function indexOfEntry(entries, id) {
+  if (!Array.isArray(entries) || id == null) return -1
+  let map = entriesIndexCache.get(entries)
+  if (!map) {
+    map = new Map()
+    for (let i = 0; i < entries.length; i += 1) map.set(entries[i].id, i)
+    entriesIndexCache.set(entries, map)
+  }
+  const idx = map.get(id)
+  return idx === undefined ? -1 : idx
+}
+
 /** The global unread list's total: Miniflux's category totals, else the feed counters. Feeds and
  *  categories set to "Hide entries in global unread list" are left out, as in Miniflux itself. */
 const totalUnreadOf = (categories, feeds) => {
-  const sum = items => items.reduce((total, item) => total + (Number.isSafeInteger(item?.unread_count) && item.unread_count > 0 ? item.unread_count : 0), 0)
   const categoryList = Array.isArray(categories) ? categories : []
   const feedList = Array.isArray(feeds) ? feeds : []
-  const hiddenCategories = new Set(categoryList.filter(category => category?.hide_globally === true).map(category => category.id))
-  const hidden = feed => feed?.hide_globally === true || hiddenCategories.has(feed?.category_id)
-  if (hiddenCategories.size || feedList.some(hidden)) return sum(feedList.filter(feed => !hidden(feed)))
-  return categoryList.length ? sum(categoryList) : sum(feedList)
+  let hiddenCategories = null
+  for (const category of categoryList) {
+    if (category?.hide_globally === true) (hiddenCategories ||= new Set()).add(category.id)
+  }
+  let hasHidden = hiddenCategories !== null
+  if (!hasHidden) {
+    for (const feed of feedList) {
+      if (feed?.hide_globally === true) { hasHidden = true; break }
+    }
+  }
+  let total = 0
+  if (hasHidden) {
+    for (const feed of feedList) {
+      if (feed?.hide_globally === true || hiddenCategories?.has(feed?.category_id)) continue
+      if (Number.isSafeInteger(feed?.unread_count) && feed.unread_count > 0) total += feed.unread_count
+    }
+    return total
+  }
+  const source = categoryList.length ? categoryList : feedList
+  for (const item of source) {
+    if (Number.isSafeInteger(item?.unread_count) && item.unread_count > 0) total += item.unread_count
+  }
+  return total
 }
 
 /** A sidebar count: shown only when there is something unread, tabular so columns align. */
@@ -2929,84 +3029,111 @@ const sidebarButton = (selected, extra = {}) => ({
 
 const sidebarLabel = text => jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }, children: text }, 'title')
 
-/** Memoized on its own inputs: list scrolling, writes and article changes do not rebuild it. */
-const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryId: selectedCategory, feedId: selectedFeed, view, actions, collapsedCategories = [] }) {
-  const byCategory = new Map(categories.map(category => [category.id, []]))
-  const orphanFeeds = []
-  for (const feed of feeds) (byCategory.get(feed.category_id) || orphanFeeds).push(feed)
-  const feedsFor = categoryId => byCategory.get(categoryId) || []
-  // Collapsed categories are a per-client preference; a selected feed's category stays open.
-  const collapsed = new Set(Array.isArray(collapsedCategories) ? collapsedCategories : [])
-  const toggle = id => { if (typeof actions.toggleCategory === 'function') actions.toggleCategory(id) }
-  const totalUnread = totalUnreadOf(categories, feeds)
-  const hiddenCategories = new Set(categories.filter(category => category.hide_globally).map(category => category.id))
-  const hiddenFeed = feed => feed.hide_globally || hiddenCategories.has(feed.category_id)
-  const hasHidden = hiddenCategories.size > 0 || feeds.some(hiddenFeed)
+function renderSidebarFeedRow(feed, selectedFeed, hidden, actions) {
+  const isSelected = selectedFeed === feed.id
+  return jsx(
+    'button',
+    {
+      type: 'button',
+      'data-feed-id': String(feed.id),
+      'data-sidebar-item': 'feed',
+      'data-selected': isSelected ? 'true' : 'false',
+      'aria-current': isSelected ? 'true' : undefined,
+      title: feed.title,
+      onClick: () => actions.selectFeed(feed.id),
+      // A feed with nothing unread recedes; it stays selectable for Starred/All.
+      style: sidebarButton(isSelected, { padding: '0.25rem 0.5rem 0.25rem 1.25rem', ...(feed.unread_count > 0 || isSelected ? {} : { color: T.muted }) }),
+      children: [sidebarLabel(feed.title), unreadBadge(feed.unread_count, hidden ? L.hiddenFromUnread : '')]
+    },
+    'feed-' + feed.id
+  )
+}
 
-  const feedRow = feed =>
-    jsx(
-      'button',
-      {
-        type: 'button',
-        'data-feed-id': String(feed.id),
-        'data-sidebar-item': 'feed',
-        'data-selected': selectedFeed === feed.id ? 'true' : 'false',
-        'aria-current': selectedFeed === feed.id ? 'true' : undefined,
-        title: feed.title,
-        onClick: () => actions.selectFeed(feed.id),
-        // A feed with nothing unread recedes; it stays selectable for Starred/All.
-        style: sidebarButton(selectedFeed === feed.id, { padding: '0.25rem 0.5rem 0.25rem 1.25rem', ...(feed.unread_count > 0 || selectedFeed === feed.id ? {} : { color: T.muted }) }),
-        children: [sidebarLabel(feed.title), unreadBadge(feed.unread_count, hiddenFeed(feed) ? L.hiddenFromUnread : '')]
-      },
-      'feed-' + feed.id
-    )
-
-  const categoryBlock = category => {
-    const children = feedsFor(category.id)
-    const hint = category.hide_globally ? L.hiddenFromUnread : children.some(hiddenFeed) ? L.includesHiddenFeeds : ''
-    const open = !collapsed.has(category.id) || children.some(feed => feed.id === selectedFeed)
-    return jsxs(
-      'div',
-      {
-        'data-category-id': String(category.id),
-        children: [
-          jsxs('div', {
-            style: row({ gap: 0, minWidth: 0 }),
-            children: [
-              jsxs(
-                'button',
-                {
-                  type: 'button',
-                  onClick: () => actions.selectCategory(category.id),
-                  'data-sidebar-item': 'category',
-                  'data-selected': selectedCategory === category.id ? 'true' : 'false',
-                  'aria-current': selectedCategory === category.id ? 'true' : undefined,
-                  title: category.title,
-                  style: sidebarButton(selectedCategory === category.id, { fontWeight: 600 }),
-                  children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint)]
-                },
-                'head'
-              ),
-              jsx('button', {
+const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, open, selected, selectedFeed, hasHiddenChild, actions, locale: _locale }) {
+  const hint = category.hide_globally ? L.hiddenFromUnread : hasHiddenChild ? L.includesHiddenFeeds : ''
+  const toggle = () => { if (typeof actions.toggleCategory === 'function') actions.toggleCategory(category.id) }
+  return jsxs(
+    'div',
+    {
+      'data-category-id': String(category.id),
+      children: [
+        jsxs('div', {
+          style: row({ gap: 0, minWidth: 0 }),
+          children: [
+            jsxs(
+              'button',
+              {
                 type: 'button',
-                'data-category-toggle': String(category.id),
-                'aria-expanded': open,
-                'aria-label': (open ? L.collapse : L.expand) + ' ' + category.title,
-                title: (open ? L.collapse : L.expand) + ' ' + category.title,
-                disabled: children.length === 0,
-                onClick: () => toggle(category.id),
-                // After the name in DOM order, so the category itself stays its block's first control.
-                style: { background: 'transparent', border: 'none', borderRadius: '0.375rem', color: T.muted, cursor: children.length ? 'pointer' : 'default', display: 'inline-flex', flexShrink: 0, padding: '0.25rem 0.375rem', visibility: children.length ? 'visible' : 'hidden' },
-                children: jsx(Codicon, { name: open ? 'chevron-down' : 'chevron-right', size: 12 })
-              }, 'toggle')
-            ]
-          }, 'head-row'),
-          open ? jsx('div', { 'data-category-feeds': String(category.id), children: children.map(feedRow) }, 'feeds') : null
-        ]
-      },
-      'category-' + category.id
-    )
+                onClick: () => actions.selectCategory(category.id),
+                'data-sidebar-item': 'category',
+                'data-selected': selected ? 'true' : 'false',
+                'aria-current': selected ? 'true' : undefined,
+                title: category.title,
+                style: sidebarButton(selected, { fontWeight: 600 }),
+                children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint)]
+              },
+              'head'
+            ),
+            jsx('button', {
+              type: 'button',
+              'data-category-toggle': String(category.id),
+              'aria-expanded': open,
+              'aria-label': (open ? L.collapse : L.expand) + ' ' + category.title,
+              title: (open ? L.collapse : L.expand) + ' ' + category.title,
+              disabled: childrenFeeds.length === 0,
+              onClick: toggle,
+              // After the name in DOM order, so the category itself stays its block's first control.
+              style: { background: 'transparent', border: 'none', borderRadius: '0.375rem', color: T.muted, cursor: childrenFeeds.length ? 'pointer' : 'default', display: 'inline-flex', flexShrink: 0, padding: '0.25rem 0.375rem', visibility: childrenFeeds.length ? 'visible' : 'hidden' },
+              children: jsx(Codicon, { name: open ? 'chevron-down' : 'chevron-right', size: 12 })
+            }, 'toggle')
+          ]
+        }, 'head-row'),
+        open ? jsx('div', { 'data-category-feeds': String(category.id), children: childrenFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally || category.hide_globally), actions)) }, 'feeds') : null
+      ]
+    },
+    'category-' + category.id
+  )
+})
+
+const EMPTY_SET = new Set()
+const sidebarModelCache = new WeakMap()
+function sidebarModelOf(categories, feeds) {
+  let byFeeds = sidebarModelCache.get(categories)
+  let model = byFeeds?.get(feeds)
+  if (model) return model
+  const byCategory = new Map()
+  const hiddenCategories = new Set()
+  for (const category of categories) {
+    byCategory.set(category.id, [])
+    if (category.hide_globally) hiddenCategories.add(category.id)
   }
+  const orphanFeeds = []
+  const categoryHasHidden = new Set()
+  const feedCategoryById = new Map()
+  let hasHidden = hiddenCategories.size > 0
+  for (const feed of feeds) {
+    const bucket = byCategory.get(feed.category_id)
+    if (bucket) {
+      bucket.push(feed)
+      feedCategoryById.set(feed.id, feed.category_id)
+    } else orphanFeeds.push(feed)
+    if (feed.hide_globally) {
+      hasHidden = true
+      if (bucket) categoryHasHidden.add(feed.category_id)
+    }
+  }
+  model = { byCategory, orphanFeeds, totalUnread: totalUnreadOf(categories, feeds), hasHidden, categoryHasHidden, feedCategoryById }
+  if (!byFeeds) { byFeeds = new WeakMap(); sidebarModelCache.set(categories, byFeeds) }
+  byFeeds.set(feeds, model)
+  return model
+}
+
+/** Memoized on its own inputs: list scrolling, writes and article changes do not rebuild it. */
+const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryId: selectedCategory, feedId: selectedFeed, view, actions, collapsedCategories = [], locale }) {
+  const { byCategory, orphanFeeds, totalUnread, hasHidden, categoryHasHidden, feedCategoryById } = sidebarModelOf(categories, feeds)
+  // Collapsed categories are a per-client preference; a selected feed's category stays open.
+  const collapsed = Array.isArray(collapsedCategories) && collapsedCategories.length ? new Set(collapsedCategories) : EMPTY_SET
+  const selectedFeedCategory = selectedFeed != null ? feedCategoryById.get(selectedFeed) ?? null : null
 
   return jsxs(
     'div',
@@ -3048,9 +3175,26 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
               },
               'all-feeds'
             ),
-            jsx('div', { style: { display: 'flex', flexDirection: 'column', gap: '0.25rem' }, children: categories.map(categoryBlock) }, 'categories'),
+            jsx('div', {
+              style: { display: 'flex', flexDirection: 'column', gap: '0.25rem' },
+              children: categories.map(category => {
+                const childrenFeeds = byCategory.get(category.id) || EMPTY_LIST
+                const containsSelectedFeed = selectedFeedCategory === category.id
+                const open = !collapsed.has(category.id) || containsSelectedFeed
+                return jsx(CategoryBlock, {
+                  category,
+                  childrenFeeds,
+                  open,
+                  selected: selectedCategory === category.id,
+                  selectedFeed: containsSelectedFeed ? selectedFeed : null,
+                  hasHiddenChild: categoryHasHidden.has(category.id),
+                  actions,
+                  locale
+                }, 'category-' + category.id)
+              })
+            }, 'categories'),
             orphanFeeds.length > 0
-              ? jsx('div', { children: orphanFeeds.map(feedRow) }, 'orphans')
+              ? jsx('div', { children: orphanFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally), actions)) }, 'orphans')
               : null
           ]
         }, 'subscriptions')
@@ -3134,7 +3278,7 @@ const STATUS_SLOT = { display: 'inline-flex', flexShrink: 0, width: 12, height: 
 
 /** Memoized: a store update (a pending count, a notice, an append) or a scroll step re-renders
  *  only the rows whose own entry, selection, pending state, error or clock minute changed. */
-const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index, pending = false, now }) {
+const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index, pending = false, now, locale: _locale }) {
   const notice = entry.uncertain === true || Boolean(error)
   return jsxs(
     'div',
@@ -3170,6 +3314,7 @@ const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index,
 })
 
 function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = false, now = Date.now() }) {
+  const publishedDate = entry.published_at ? parsedDate(entry.published_at) : null
   return jsxs(
     'button',
     {
@@ -3216,7 +3361,7 @@ function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = fa
             style: { color: T.muted, display: 'flex', flexWrap: 'nowrap', alignItems: 'center', fontSize: '0.8125rem', gap: '0.5rem', whiteSpace: 'nowrap', overflow: 'hidden', maxWidth: '100%', minHeight: 18, lineHeight: '18px' },
             children: [
               jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }, children: entry.feed_title }, 'feed'),
-              entry.published_at ? jsx('span', { 'data-entry-date': 'true', title: formatDateTime(entry.published_at), style: { flexShrink: 0 }, children: formatListDate(entry.published_at, now) }, 'date') : null,
+              entry.published_at ? jsx('span', { 'data-entry-date': 'true', title: publishedDate ? formatDateTimeObj(publishedDate) : '', style: { flexShrink: 0 }, children: publishedDate ? formatListDateObj(publishedDate, now) : '' }, 'date') : null,
               // Read state is the title's colour; the status word stays in the button's accessible name.
               jsx('span', { 'data-entry-read-status': entry.status, style: VISUALLY_HIDDEN, children: entry.status === 'read' ? L.read : L.unread }, 'read-status'),
               // A fixed slot in every state, so a pending write's spinner never takes width from
@@ -3412,7 +3557,7 @@ function ExposedRows({ state, actions }) {
   useLayoutEffect(() => {
     const root = scrollerRef.current
     if (!root || state.selectedId == null) return
-    const index = state.entries.findIndex(entry => entry.id === state.selectedId)
+    const index = indexOfEntry(state.entries, state.selectedId)
     const height = Number(root.clientHeight) || 0
     if (index < 0 || height <= 0) return
     const top = ((state.baseIndex || 0) + index) * ROW_HEIGHT
@@ -3460,7 +3605,7 @@ function ExposedRows({ state, actions }) {
       const rect = root.getBoundingClientRect()
       const style = window.getComputedStyle(root)
       // The fixed row origin is valid only for the explicitly zero-padding root.
-      if (['paddingTop', 'paddingBottom', 'borderTopWidth'].some(name => (parseFloat(style[name]) || 0) !== 0)) return null
+      if ((parseFloat(style.paddingTop) || 0) !== 0 || (parseFloat(style.paddingBottom) || 0) !== 0 || (parseFloat(style.borderTopWidth) || 0) !== 0) return null
       // Chromium answers the whole ancestor chain natively (display, visibility, opacity) without
       // computing every ancestor's style from script on each sampled frame.
       if (typeof root.checkVisibility === 'function') {
@@ -3476,13 +3621,13 @@ function ExposedRows({ state, actions }) {
         (!Number.isFinite(window.innerWidth) || rect.left < window.innerWidth) &&
         style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' ? rect : null
     }
-    const signatureOf = (rect, s) => [rect.top, rect.height, rect.width, s.queryGeneration].join('/')
+    const signatureOf = (rect, s) => `${rect.top}/${rect.height}/${rect.width}/${s.queryGeneration}`
     const releaseVisibility = latest.current.actions.registerListVisibility?.(id => {
       const rect = visibleRect()
       const s = latest.current.state
       if (!rect || !previous || previous.signature !== signatureOf(rect, s)) return false
       if (id === undefined) return true
-      const index = s.entries.findIndex(e => e.id === id)
+      const index = indexOfEntry(s.entries, id)
       return index >= 0 && ((s.baseIndex || 0) + index + 1) * ROW_HEIGHT <= root.scrollTop
     })
     const expose = rect => {
@@ -3491,11 +3636,13 @@ function ExposedRows({ state, actions }) {
       const clipBottom = Math.min(rect.bottom, Number.isFinite(window.innerHeight) ? window.innerHeight : rect.bottom)
       const clipLeft = Math.max(0, rect.left)
       const clipRight = Math.min(rect.right, Number.isFinite(window.innerWidth) ? window.innerWidth : rect.right)
-      for (const element of root.querySelectorAll('[data-entry-row]')) {
+      const noteExposed = latest.current.actions.noteExposed
+      for (const element of root.children) {
+        if (!element.hasAttribute('data-entry-row')) continue
         const card = element.getBoundingClientRect()
         const shown = Math.max(0, Math.min(card.bottom, clipBottom) - Math.max(card.top, clipTop))
         const shownWidth = Math.max(0, Math.min(card.right, clipRight) - Math.max(card.left, clipLeft))
-        if (card.height > 0 && card.width > 0 && shown * shownWidth / (card.height * card.width) >= EXPOSURE_RATIO) latest.current.actions.noteExposed?.(element.getAttribute('data-entry-row'))
+        if (card.height > 0 && card.width > 0 && shown * shownWidth / (card.height * card.width) >= EXPOSURE_RATIO) noteExposed?.(element.getAttribute('data-entry-row'))
       }
     }
     /** What trusted input still explains for this exact layout, or null when nothing does. */
@@ -3520,7 +3667,7 @@ function ExposedRows({ state, actions }) {
       const { state: s, actions: a } = latest.current
       const rect = visibleRect()
       const top = Math.max(0, Number(root.scrollTop) || 0)
-      if (!rect) { reset(); return }
+      if (!rect) { reset(); return null }
       const signature = signatureOf(rect, s)
       if (!previous || previous.signature !== signature) {
         reset()
@@ -3566,6 +3713,7 @@ function ExposedRows({ state, actions }) {
       }
       const end = (base + s.entries.length) * ROW_HEIGHT
       if (top + rect.height >= end - ROW_HEIGHT * 3 && !s.loadingMore && !s.exhausted && !s.loadMoreError) void a.loadMore?.()
+      return rect
     }
     const schedule = () => {
       if (frame === null) frame = window.requestAnimationFrame(sample)
@@ -3573,8 +3721,7 @@ function ExposedRows({ state, actions }) {
     // Input explains only motion that follows it: anything already moved is judged first, under
     // whatever explained it then. Returns the verified rect, or null without a usable baseline.
     const before = () => {
-      if (frame !== null || (previous && (Number(root.scrollTop) || 0) !== previous.top)) sample()
-      const rect = visibleRect()
+      const rect = frame !== null || (previous && (Number(root.scrollTop) || 0) !== previous.top) ? sample() : visibleRect()
       return rect && previous && previous.signature === signatureOf(rect, latest.current.state) ? rect : null
     }
     // What is on screen when the user acts has been seen, even mid-way through a smooth scroll.
@@ -3756,7 +3903,7 @@ function ExposedRows({ state, actions }) {
       ...state.entries.slice(start, end).map((entry, i) => jsx(EntryRow, {
         entry, selected: entry.id === state.selectedId, onOpen: actions.openClickedEntry || actions.openEntry,
         error: state.writeErrors?.[entry.id], index: base + start + i,
-        pending: Boolean(state.pending?.[entry.id]?.read), now: minute
+        pending: Boolean(state.pending?.[entry.id]?.read), now: minute, locale: activeLocale
       }, 'row-' + entry.id)),
       jsx('div', { 'data-bottom-spacer': 'true', 'aria-hidden': true, style: { height: (state.entries.length - end) * ROW_HEIGHT } }, 'bottom'),
       jsxs('div', { 'data-stream-footer': 'true', style: { padding: '0.75rem', color: T.muted }, children: [
@@ -3971,7 +4118,18 @@ function ShortcutsPanel({ actions }) {
   }, 'shortcuts')
 }
 
-function ListRegion({ state, actions, narrow = false }) {
+const ListRegion = memo(function ListRegion({
+  status, error, entries, selectedId, view, search, hasSearchDraft, remaining, exhausted, lastScannedCursor,
+  loadingMore, loadMoreError, refreshing, refreshError, baseIndex, listKey, scopeGeneration, queryGeneration,
+  autoRead, autoReadPaused, bulk, bulkHold, configured, showShortcuts, pending, writeErrors,
+  categories, feeds, categoryId, feedId, narrow = false, actions, locale: _locale
+}) {
+  const state = {
+    status, error, entries, selectedId, view, search, hasSearchDraft, remaining, exhausted, lastScannedCursor,
+    loadingMore, loadMoreError, refreshing, refreshError, baseIndex, listKey, scopeGeneration, queryGeneration,
+    autoRead, autoReadPaused, bulk, bulkHold, configured, showShortcuts, pending, writeErrors,
+    categories, feeds, categoryId, feedId
+  }
   const toolbarRow = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '0.5rem', minWidth: 0 }
   let body
   if (state.status === 'loading' && state.entries.length === 0) {
@@ -4061,7 +4219,7 @@ function ListRegion({ state, actions, narrow = false }) {
     },
     'list'
   )
-}
+})
 
 /**
  * The context the handoff could not place, with an explicit Copy context button.
@@ -4219,8 +4377,11 @@ function articleHeader(entry) {
   ]
 }
 
-function ArticleRegion({ state, actions, narrow = false }) {
-  const article = state.article
+const ArticleRegion = memo(function ArticleRegion({
+  article, articleStatus, articleError, selectedId, scopeGeneration, articleGeneration,
+  previewEntry, pending, writeError, bulkHold = false, articleSummary, handoffWorking = false,
+  showShortcuts = false, actions, narrow = false, locale: _locale
+}) {
   const regionRef = useRef(null)
   const parsedBody = useMemo(
     () => parseArticleHtml(article?.content, article?.url),
@@ -4236,17 +4397,16 @@ function ArticleRegion({ state, actions, narrow = false }) {
   // reader's cache (no loading state in between to collapse the old scroll position).
   useLayoutEffect(() => {
     if (regionRef.current) regionRef.current.scrollTop = 0
-  }, [state.selectedId])
+  }, [selectedId])
   let body
-  if (state.articleStatus === 'loading') {
-    const loadingBody = jsx(QuietLoading, { label: L.articleLabel }, 'loading-' + JSON.stringify([state.scopeGeneration, state.articleGeneration, state.selectedId]))
+  if (articleStatus === 'loading') {
+    const loadingBody = jsx(QuietLoading, { label: L.articleLabel }, 'loading-' + JSON.stringify([scopeGeneration, articleGeneration, selectedId]))
     // The list row already knows the title and byline: show them while the body loads.
-    const summary = Array.isArray(state.entries) ? state.entries.find(entry => entry.id === state.selectedId) : null
-    body = summary
-      ? jsxs('article', { 'data-selectable-text': 'true', 'data-article-preview': 'true', style: ARTICLE_COLUMN, children: [...articleHeader(summary), loadingBody] }, 'article-preview')
+    body = previewEntry
+      ? jsxs('article', { 'data-selectable-text': 'true', 'data-article-preview': 'true', style: ARTICLE_COLUMN, children: [...articleHeader(previewEntry), loadingBody] }, 'article-preview')
       : loadingBody
-  } else if (state.articleStatus === 'error') {
-    body = jsx(ErrorState, { title: L.articleError, description: state.articleError || '', retryLabel: L.retry,
+  } else if (articleStatus === 'error') {
+    body = jsx(ErrorState, { title: L.articleError, description: articleError || '', retryLabel: L.retry,
       onRetry: typeof actions.retryArticle === 'function' ? () => {
         regionRef.current?.focus({ preventScroll: true })
         void actions.retryArticle()
@@ -4273,7 +4433,7 @@ function ArticleRegion({ state, actions, narrow = false }) {
               style: row({ flexWrap: 'wrap', gap: '0.125rem', minWidth: 0 }),
               children: [
                 typeof actions.setRead === 'function'
-                  ? jsx(EntryActions, { entry: article, pending: state.pending && state.pending[article.id], actions, held: Boolean(state.bulkHold) }, 'state-actions')
+                  ? jsx(EntryActions, { entry: article, pending, actions, held: bulkHold }, 'state-actions')
                   : null,
                 sourceUrl
                   ? jsx(Button, {
@@ -4284,23 +4444,23 @@ function ArticleRegion({ state, actions, narrow = false }) {
                   : null,
                 jsxs(Button, {
                   type: 'button', variant: 'ghost', size: 'sm', 'data-action': 'summarize',
-                  disabled: Boolean(state.handoffWorking) || Boolean(state.articleSummary),
-                  loading: Boolean(state.handoffWorking) || Boolean(state.articleSummary && state.articleSummary.status === 'working'),
-                  title: state.articleSummary && state.articleSummary.status !== 'working' ? L.summaryDismissFirst : undefined,
+                  disabled: handoffWorking || Boolean(articleSummary),
+                  loading: handoffWorking || Boolean(articleSummary && articleSummary.status === 'working'),
+                  title: articleSummary && articleSummary.status !== 'working' ? L.summaryDismissFirst : undefined,
                   onClick: () => actions.handoff('summarize'), children: [jsx(Codicon, { name: 'sparkle', size: 14 }, 'icon'), L.summarize]
                 }, 'summarize'),
                 jsxs(Button, {
                   type: 'button', variant: 'ghost', size: 'sm', 'data-action': 'discuss',
-                  disabled: Boolean(state.handoffWorking), loading: Boolean(state.handoffWorking),
+                  disabled: handoffWorking, loading: handoffWorking,
                   onClick: () => actions.handoff('discuss'), children: [jsx(Codicon, { name: 'comment-discussion', size: 14 }, 'icon'), L.discuss]
                 }, 'discuss')
               ]
             },
             'actions'
           ),
-          jsx(EntryWriteNotice, { entry: article, error: state.writeErrors && state.writeErrors[article.id] }, 'write-notice'),
-          state.articleSummary && state.articleSummary.entryId === article.id
-            ? jsx(SummaryPanel, { summary: state.articleSummary, actions }, 'summary-' + article.id)
+          jsx(EntryWriteNotice, { entry: article, error: writeError }, 'write-notice'),
+          articleSummary && articleSummary.entryId === article.id
+            ? jsx(SummaryPanel, { summary: articleSummary, actions }, 'summary-' + article.id)
             : null,
           jsx(Separator, {}, 'separator'),
           jsx(
@@ -4325,20 +4485,24 @@ function ArticleRegion({ state, actions, narrow = false }) {
       'data-region': 'article',
       role: 'region', 'aria-label': L.articleLabel, tabIndex: -1,
       style: { minWidth: 0, overflow: 'auto', padding: '1rem 1.25rem' },
-      children: [narrow ? jsx(BackToList, { actions, showShortcuts: state.showShortcuts }, 'back') : null, body]
+      children: [narrow ? jsx(BackToList, { actions, showShortcuts }, 'back') : null, body]
     },
     'article-region'
   )
-}
+})
 
 /** The reader's own calendar date (YYYY-MM-DD), never throwing on a value a feed produced.
  *  Local, not UTC: an article published after local midnight belongs to that local day. */
-function formatDate(value) {
-  const date = parsedDate(value)
-  return date ? date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()) : ''
+const pad2 = number => (number < 10 ? '0' + number : String(number))
+
+function formatDateObj(date) {
+  return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate())
 }
 
-const pad2 = number => String(number).padStart(2, '0')
+function formatDate(value) {
+  const date = parsedDate(value)
+  return date ? formatDateObj(date) : ''
+}
 
 /** A feed-supplied timestamp as a Date, or null. Never throws. */
 function parsedDate(value) {
@@ -4350,10 +4514,42 @@ function parsedDate(value) {
   }
 }
 
+function formatDateTimeObj(date) {
+  return formatDateObj(date) + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes())
+}
+
 /** Local date and time to the minute, for the article byline and row tooltips. */
 function formatDateTime(value) {
   const date = parsedDate(value)
-  return date ? formatDate(value) + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) : ''
+  return date ? formatDateTimeObj(date) : ''
+}
+
+let cachedDayNow = NaN
+let cachedTodayYear = 0
+let cachedYesterdayYear = 0
+let cachedYesterdayMonth = 0
+let cachedYesterdayDate = 0
+
+function formatListDateObj(date, now) {
+  const age = now - date.getTime()
+  if (age < 60 * 1000) return L.justNow
+  if (age < 60 * 60 * 1000) return L.minutesAgo(Math.floor(age / 60000))
+  if (age < 24 * 60 * 60 * 1000) return L.hoursAgo(Math.floor(age / 3600000))
+  if (now !== cachedDayNow) {
+    const today = new Date(now)
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+    cachedDayNow = now
+    cachedTodayYear = today.getFullYear()
+    cachedYesterdayYear = yesterday.getFullYear()
+    cachedYesterdayMonth = yesterday.getMonth()
+    cachedYesterdayDate = yesterday.getDate()
+  }
+  const y = date.getFullYear()
+  const m = date.getMonth()
+  const d = date.getDate()
+  if (y === cachedYesterdayYear && m === cachedYesterdayMonth && d === cachedYesterdayDate) return L.yesterday
+  if (y === cachedTodayYear) return pad2(m + 1) + '-' + pad2(d)
+  return formatDateObj(date)
 }
 
 /** Compact list date relative to *now*: minutes or hours ago within a day, then "Yesterday",
@@ -4361,16 +4557,7 @@ function formatDateTime(value) {
  *  scheduled posts) reads as "just now" rather than a negative age. */
 function formatListDate(value, now = Date.now()) {
   const date = parsedDate(value)
-  if (!date) return ''
-  const age = now - date.getTime()
-  if (age < 60 * 1000) return L.justNow
-  if (age < 60 * 60 * 1000) return L.minutesAgo(Math.floor(age / 60000))
-  if (age < 24 * 60 * 60 * 1000) return L.hoursAgo(Math.floor(age / 3600000))
-  const today = new Date(now)
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
-  if (date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate()) return L.yesterday
-  if (date.getFullYear() === today.getFullYear()) return pad2(date.getMonth() + 1) + '-' + pad2(date.getDate())
-  return formatDate(value)
+  return date ? formatListDateObj(date, now) : ''
 }
 
 /**
@@ -4416,20 +4603,58 @@ function useReaderFocus({ state, layout, rootRef }) {
 function ReaderView({ state, actions, narrow = false, layout = undefined, rootRef = undefined }) {
   const reading = Boolean(state.selectedId)
   const mode = LAYOUT_COLUMNS[layout] ? layout : narrow ? 'single' : 'wide'
+  const locale = activeLocale
+  const listProps = isNarrow => ({
+    status: state.status, error: state.error, entries: state.entries, selectedId: state.selectedId,
+    view: state.view, search: state.search, hasSearchDraft: state.hasSearchDraft,
+    remaining: state.remaining, exhausted: state.exhausted, lastScannedCursor: state.lastScannedCursor,
+    loadingMore: state.loadingMore, loadMoreError: state.loadMoreError,
+    refreshing: state.refreshing, refreshError: state.refreshError,
+    baseIndex: state.baseIndex, listKey: state.listKey,
+    scopeGeneration: state.scopeGeneration, queryGeneration: state.queryGeneration,
+    autoRead: state.autoRead, autoReadPaused: state.autoReadPaused,
+    bulk: state.bulk, bulkHold: state.bulkHold, configured: state.configured,
+    showShortcuts: state.showShortcuts, pending: state.pending, writeErrors: state.writeErrors,
+    categories: isNarrow ? state.categories : EMPTY_LIST,
+    feeds: isNarrow ? state.feeds : EMPTY_LIST,
+    categoryId: isNarrow ? state.categoryId : null,
+    feedId: isNarrow ? state.feedId : null,
+    narrow: isNarrow, actions, locale
+  })
+  const articleProps = isNarrow => {
+    const previewIdx = state.articleStatus === 'loading' ? indexOfEntry(state.entries, state.selectedId) : -1
+    const article = state.article
+    return {
+      article,
+      articleStatus: state.articleStatus,
+      articleError: state.articleError,
+      selectedId: state.selectedId,
+      scopeGeneration: state.scopeGeneration,
+      articleGeneration: state.articleGeneration,
+      previewEntry: previewIdx >= 0 ? state.entries[previewIdx] : null,
+      pending: article ? state.pending?.[article.id] : undefined,
+      writeError: article ? state.writeErrors?.[article.id] : undefined,
+      bulkHold: Boolean(state.bulkHold),
+      articleSummary: state.articleSummary || null,
+      handoffWorking: Boolean(state.handoffWorking),
+      showShortcuts: isNarrow ? Boolean(state.showShortcuts) : false,
+      narrow: isNarrow, actions, locale
+    }
+  }
   // Regions keep their keys across layouts, so a resize between wide and split re-renders the
   // list and article in place (selection, scroll position and the auto-read baseline survive).
   const regions = mode === 'single'
     ? [
         reading
-          ? jsx(ArticleRegion, { state, actions, narrow: true }, 'article')
-          : jsx(ListRegion, { state, actions, narrow: true }, 'list')
+          ? jsx(ArticleRegion, articleProps(true), 'article')
+          : jsx(ListRegion, listProps(true), 'list')
       ]
     : [
         mode === 'wide'
-          ? jsx(SidebarRegion, { categories: state.categories, feeds: state.feeds, categoryId: state.categoryId, feedId: state.feedId, view: state.view, actions, collapsedCategories: state.collapsedCategories }, 'sidebar')
+          ? jsx(SidebarRegion, { categories: state.categories, feeds: state.feeds, categoryId: state.categoryId, feedId: state.feedId, view: state.view, actions, collapsedCategories: state.collapsedCategories, locale }, 'sidebar')
           : null,
-        jsx(ListRegion, { state, actions, narrow: mode === 'split' }, 'list'),
-        jsx(ArticleRegion, { state, actions }, 'article')
+        jsx(ListRegion, listProps(mode === 'split'), 'list'),
+        jsx(ArticleRegion, articleProps(false), 'article')
       ].filter(Boolean)
 
   // A handoff fallback belongs to the reader, not to an open article: after the handoff's own

@@ -15,6 +15,7 @@ export const Config = z.object({
   })]).default(null).volatile(),
 })
 const MAX_BODY = 4096
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
@@ -34,10 +35,14 @@ async function readBody(request, limit = MAX_BODY) {
       chunks.push(value)
     }
   } finally { reader.releaseLock() }
-  const bytes = new Uint8Array(size)
-  let cursor = 0
-  for (const chunk of chunks) { bytes.set(chunk, cursor); cursor += chunk.byteLength }
-  return parseRequestJSON(new TextDecoder('utf-8', { fatal: true }).decode(bytes), limit)
+  let bytes
+  if (chunks.length === 1) bytes = chunks[0]
+  else {
+    bytes = new Uint8Array(size)
+    let cursor = 0
+    for (const chunk of chunks) { bytes.set(chunk, cursor); cursor += chunk.byteLength }
+  }
+  return parseRequestJSON(UTF8_FATAL.decode(bytes), limit)
 }
 
 /** Exact routes inherit DSH's browser authentication, Host/Origin fence and owner admission. */
