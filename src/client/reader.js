@@ -724,7 +724,24 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     if (family === 'article') state = { ...state, articleGeneration: state.articleGeneration + 1 }
   })
 
-  const emit = () => listeners.forEach(fn => fn(state))
+  let batchDepth = 0
+  let batchDirty = false
+  const emit = () => {
+    if (batchDepth > 0) { batchDirty = true; return }
+    listeners.forEach(fn => fn(state))
+  }
+  const batch = fn => {
+    batchDepth += 1
+    try {
+      return fn()
+    } finally {
+      batchDepth -= 1
+      if (batchDepth === 0 && batchDirty) {
+        batchDirty = false
+        if (!disposed) emit()
+      }
+    }
+  }
   const patch = next => {
     if (disposed) return
     state = { ...state, ...next, ...(capacityPaused() ? { autoReadPaused: L.writeCapacity } : {}) }
@@ -940,54 +957,66 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     patch({ pending: countPending(ids, field, 1), writeErrors: withErrors(ids, null) })
     const run = writeChain
       .then(async () => {
-        if (!current() || !liveScopeMatches()) return { status: 'stale' }
-        // A bulk queued ahead of this write may have left the account held; it covers unloaded ids too.
-        if (accountHeld()) {
-          patch({ writeErrors: withErrors(ids, L.bulkHeld) })
-          return { status: 'uncertain' }
+        let finished = false
+        const finishPending = () => {
+          if (finished) return
+          finished = true
+          queuedWrites -= 1
+          if (current()) patch({ pending: countPending(ids, field, -1) })
         }
-        const planned = request()
-        if (!planned) return { status: 'skipped' }
-        if (planned.ids.some(entryUncertain)) {
-          patch({ writeErrors: withErrors(planned.ids, L.writeUncertain) })
-          return { status: 'uncertain' }
-        }
-        // Reserve capacity for every target before dispatch; never evict an old hold.
-        const reservation = [...new Set(planned.ids)]
-        if (capacityPaused() || unconfirmedWrites.size + reservation.length > MAX_WRITE_OVERRIDES) {
-          patch({ writeErrors: withErrors(planned.ids, capacityPaused() ? L.writeCapacity : L.writeBusy) })
-          return { status: 'busy' }
-        }
-        reservedWriteIds = reservation
         try {
-          const body = await rest(planned.path, { method: 'PUT', body: planned.body })
-          if (!current()) return { status: 'stale' }
-          if (field === 'read') refreshCountsSoon()
-          return { status: settle(body, planned.ids), body }
-        } catch (error) {
-          if (!current()) return { status: 'stale' }
-          // The backend's own receipt that nothing changed: report it, but do not hold these
-          // entries as possibly applied. A later explicit or automatic write may try again.
-          const refused = notAppliedDetail(error, WRITE_NOT_APPLIED)
-          if (refused) {
-            patch({ writeErrors: withErrors(planned.ids, refused) })
-            return { status: 'refused' }
+          if (!current() || !liveScopeMatches()) return batch(() => { finishPending(); return { status: 'stale' } })
+          // A bulk queued ahead of this write may have left the account held; it covers unloaded ids too.
+          if (accountHeld()) return batch(() => { patch({ writeErrors: withErrors(ids, L.bulkHeld) }); finishPending(); return { status: 'uncertain' } })
+          const planned = request()
+          if (!planned) return batch(() => { finishPending(); return { status: 'skipped' } })
+          if (planned.ids.some(entryUncertain)) return batch(() => { patch({ writeErrors: withErrors(planned.ids, L.writeUncertain) }); finishPending(); return { status: 'uncertain' } })
+          // Reserve capacity for every target before dispatch; never evict an old hold.
+          const reservation = [...new Set(planned.ids)]
+          if (capacityPaused() || unconfirmedWrites.size + reservation.length > MAX_WRITE_OVERRIDES) {
+            return batch(() => { patch({ writeErrors: withErrors(planned.ids, capacityPaused() ? L.writeCapacity : L.writeBusy) }); finishPending(); return { status: 'busy' } })
           }
-          if (field === 'read') refreshCountsSoon()
-          observeUncertainty(token, planned.ids.map(id => ({ id, uncertain: true })), false)
-          const mark = entry => entry && unconfirmedWrites.has(entry.id) ? { ...entry, uncertain: true } : entry
-          patch({
-            entries: state.entries.map(mark), article: mark(state.article),
-            writeErrors: withErrors(planned.ids, errorText(error, L.writeError))
-          })
-          return { status: 'error' }
+          reservedWriteIds = reservation
+          try {
+            const body = await rest(planned.path, { method: 'PUT', body: planned.body })
+            if (reservedWriteIds === reservation) reservedWriteIds = []
+            return batch(() => {
+              if (!current()) { finishPending(); return { status: 'stale' } }
+              if (field === 'read') refreshCountsSoon()
+              const status = settle(body, planned.ids)
+              finishPending()
+              return { status, body }
+            })
+          } catch (error) {
+            if (reservedWriteIds === reservation) reservedWriteIds = []
+            return batch(() => {
+              if (!current()) { finishPending(); return { status: 'stale' } }
+              // The backend's own receipt that nothing changed: report it, but do not hold these
+              // entries as possibly applied. A later explicit or automatic write may try again.
+              const refused = notAppliedDetail(error, WRITE_NOT_APPLIED)
+              if (refused) {
+                patch({ writeErrors: withErrors(planned.ids, refused) })
+                finishPending()
+                return { status: 'refused' }
+              }
+              if (field === 'read') refreshCountsSoon()
+              observeUncertainty(token, planned.ids.map(id => ({ id, uncertain: true })), false)
+              const mark = entry => entry && unconfirmedWrites.has(entry.id) ? { ...entry, uncertain: true } : entry
+              patch({
+                entries: state.entries.map(mark), article: mark(state.article),
+                writeErrors: withErrors(planned.ids, errorText(error, L.writeError))
+              })
+              finishPending()
+              return { status: 'error' }
+            })
+          }
         } finally {
-          if (reservedWriteIds === reservation) reservedWriteIds = []
+          if (!finished) {
+            finished = true
+            queuedWrites -= 1
+            if (current()) patch({ pending: countPending(ids, field, -1) })
+          }
         }
-      })
-      .finally(() => {
-        queuedWrites -= 1
-        if (current()) patch({ pending: countPending(ids, field, -1) })
       })
     writeChain = run.catch(() => undefined)
     return run
@@ -1483,10 +1512,11 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         for (const id of exposed) if (!kept.has(id)) exposed.delete(id)
         const writeErrors = Object.fromEntries(Object.entries(state.writeErrors).filter(([id]) => kept.has(Number(id)) || Number(id) === state.selectedId))
         const total = Number.isFinite(body.total) ? body.total : 0
+        appendRequest = null
         patch({ entries: retained, baseIndex: state.baseIndex + excess, writeErrors, total, remaining: Math.max(0, total - raw.length),
-          lastScannedCursor: last ?? cursor, exhausted: !more })
+          lastScannedCursor: last ?? cursor, exhausted: !more, loadingMore: false })
       } catch (error) {
-        if (owned()) patch({ loadMoreError: errorText(error, L.listError) })
+        if (owned()) { appendRequest = null; patch({ loadMoreError: errorText(error, L.listError), loadingMore: false }) }
       } finally {
         if (owned()) { appendRequest = null; patch({ loadingMore: false }) }
       }
@@ -1864,6 +1894,10 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
      *  the document is visible. Never writes. */
     noteExposed(entryId) {
       return markSeen(entryId, true)
+    },
+    isExposed(entryId) {
+      const id = positiveId(entryId)
+      return id !== null && exposed.has(id)
     },
     resetScrollEvidence(visible = false) { resetEvidence(visible) },
     registerListVisibility(probe) {
@@ -2903,7 +2937,21 @@ const ROOT_SELECTOR = '[data-plugin="' + PLUGIN_ID + '"]'
 const BODY_SELECTOR = ROOT_SELECTOR + ' [data-article-body]'
 const READER_CSS = [
   ROOT_SELECTOR + ' :where([data-sidebar-item]) { background: transparent; }',
-  ROOT_SELECTOR + ' :where([data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover, [data-category-toggle]:not(:disabled):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
+  ROOT_SELECTOR + ' :where([data-list-scroller]) { background: var(--dsw-alias-bg-base); contain: layout style paint; position: relative; }',
+  ROOT_SELECTOR + ' :where([data-top-spacer], [data-bottom-spacer]) { pointer-events: none; }',
+  ROOT_SELECTOR + ' :where([data-entry-row]) { border-bottom: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; box-sizing: border-box; height: ' + ROW_HEIGHT + 'px; min-height: ' + ROW_HEIGHT + 'px; position: absolute; left: 0; right: 0; overflow: hidden; contain: layout style paint; }',
+  ROOT_SELECTOR + ' :where([data-entry-row][data-selected="true"]) { background: var(--dsw-alias-interactive-bg-hover); }',
+  ROOT_SELECTOR + ' :where([data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover, [data-category-toggle]:not(:disabled):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
+  ROOT_SELECTOR + ' :where([data-entry-row] > [data-entry-id]) { background: transparent; border: none; color: inherit; cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: 0.125rem; box-sizing: border-box; height: 100%; min-width: 0; padding: 0.625rem 0.75rem; text-align: left; width: 100%; }',
+  ROOT_SELECTOR + ' :where([data-entry-row][data-has-notice="true"] > [data-entry-id]) { padding-right: 1.75rem; }',
+  ROOT_SELECTOR + ' :where([data-entry-title]) { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; line-height: 20px; max-height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }',
+  ROOT_SELECTOR + ' :where([data-entry-id]:not([data-entry-status="unread"]) [data-entry-title]) { color: var(--dsw-alias-label-tertiary); }',
+  ROOT_SELECTOR + ' :where([data-entry-meta]) { color: var(--dsw-alias-label-tertiary); display: flex; flex-wrap: nowrap; align-items: center; font-size: 0.8125rem; gap: 0.5rem; white-space: nowrap; overflow: hidden; max-width: 100%; min-height: 18px; line-height: 18px; }',
+  ROOT_SELECTOR + ' :where([data-entry-feed]) { overflow: hidden; text-overflow: ellipsis; min-width: 0; }',
+  ROOT_SELECTOR + ' :where([data-entry-date]) { flex-shrink: 0; }',
+  ROOT_SELECTOR + ' :where([data-entry-read-status]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); white-space: nowrap; }',
+  ROOT_SELECTOR + ' :where([data-entry-status-slot]) { display: inline-flex; flex-shrink: 0; width: 12px; height: 12px; }',
+  ROOT_SELECTOR + ' :where([data-entry-warning]) { position: absolute; right: 6px; top: 10px; width: 16px; height: 16px; overflow: hidden; color: var(--dsw-alias-label-tertiary); }',
   ROOT_SELECTOR + ' :where(input[data-control="search"])::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }',
   ROOT_SELECTOR + ' :where(input[data-control="search"]):focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: -1px; border-color: var(--dsw-alias-state-business-primary); }',
   BODY_SELECTOR + ' { font-size: 1.0625rem; line-height: 1.7; }',
@@ -3276,6 +3324,17 @@ const VISUALLY_HIDDEN = { position: 'absolute', width: 1, height: 1, overflow: '
 /** A row's trailing status glyph box (12px codicon), reserved whether or not it is drawn. */
 const STATUS_SLOT = { display: 'inline-flex', flexShrink: 0, width: 12, height: 12 }
 
+const entryDateCache = new WeakMap()
+function entryDateInfo(entry) {
+  if (!entry || !entry.published_at) return null
+  const cached = entryDateCache.get(entry)
+  if (cached && cached.raw === entry.published_at) return cached
+  const date = parsedDate(entry.published_at)
+  const info = { raw: entry.published_at, date, dateTime: date ? formatDateTimeObj(date) : '' }
+  entryDateCache.set(entry, info)
+  return info
+}
+
 /** Memoized: a store update (a pending count, a notice, an append) or a scroll step re-renders
  *  only the rows whose own entry, selection, pending state, error or clock minute changed. */
 const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index, pending = false, now, locale: _locale }) {
@@ -3287,22 +3346,12 @@ const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index,
       'data-row-index': index,
       'data-selected': selected ? 'true' : 'false',
       'data-pending': pending ? 'true' : 'false',
-      style: {
-        // Unselected rows get their hover background from the reader stylesheet.
-        ...(selected ? { background: T.rowActive } : {}),
-        borderBottom: '1px solid ' + T.border,
-        display: 'flex',
-        flexDirection: 'column',
-        boxSizing: 'border-box',
-        height: ROW_HEIGHT,
-        minHeight: ROW_HEIGHT,
-        position: 'relative',
-        overflow: 'hidden'
-      },
+      'data-has-notice': notice ? 'true' : undefined,
+      style: { top: index * ROW_HEIGHT },
       children: [
-        jsx(EntryOpenButton, { entry, selected, onOpen, notice, pending, now }, 'open'),
+        jsx(EntryOpenButton, { entry, selected, onOpen, pending, now }, 'open'),
         notice
-          ? jsxs('div', { 'data-entry-warning': 'true', title: entry.uncertain === true ? L.writeUncertain : error, style: { position: 'absolute', right: 6, top: 10, width: 16, height: 16, overflow: 'hidden', color: T.muted }, children: [
+          ? jsxs('div', { 'data-entry-warning': 'true', title: entry.uncertain === true ? L.writeUncertain : error, children: [
             jsx(Codicon, { name: 'warning', size: 14 }, 'icon'),
             jsx('div', { style: VISUALLY_HIDDEN, children: jsx(EntryWriteNotice, { entry, error }) }, 'accessible-notice')
           ] }, 'notice')
@@ -3313,8 +3362,8 @@ const EntryRow = memo(function EntryRow({ entry, selected, onOpen, error, index,
   )
 })
 
-function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = false, now = Date.now() }) {
-  const publishedDate = entry.published_at ? parsedDate(entry.published_at) : null
+function EntryOpenButton({ entry, selected, onOpen, pending = false, now = Date.now() }) {
+  const dateInfo = entryDateInfo(entry)
   return jsxs(
     'button',
     {
@@ -3326,31 +3375,11 @@ function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = fa
       'aria-busy': pending ? true : undefined,
       'aria-current': selected ? 'true' : undefined,
       onClick: () => onOpen(entry.id),
-      style: {
-        background: 'transparent',
-        border: 'none',
-        color: 'inherit',
-        cursor: 'pointer',
-        display: 'flex',
-        flexDirection: 'column',
-        font: 'inherit',
-        gap: '0.125rem',
-        boxSizing: 'border-box',
-        height: '100%',
-        minWidth: 0,
-        // Keep the title clear of the row's warning icon.
-        padding: notice ? '0.625rem 1.75rem 0.625rem 0.75rem' : '0.625rem 0.75rem',
-        textAlign: 'left',
-        width: '100%'
-      },
       children: [
         jsx(
           'span',
           {
             'data-entry-title': 'true',
-            // Read state is colour only: read rows recede to the loaded count's muted token. One
-            // weight for every state keeps glyph widths, and so line wraps, fixed when a row is read.
-            style: { color: entry.status === 'unread' ? T.text : T.muted, fontWeight: 500, overflowWrap: 'anywhere', lineHeight: '20px', maxHeight: 40, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
             children: entry.title || L.untitled
           },
           'title'
@@ -3358,12 +3387,12 @@ function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = fa
         jsxs(
           'span',
           {
-            style: { color: T.muted, display: 'flex', flexWrap: 'nowrap', alignItems: 'center', fontSize: '0.8125rem', gap: '0.5rem', whiteSpace: 'nowrap', overflow: 'hidden', maxWidth: '100%', minHeight: 18, lineHeight: '18px' },
+            'data-entry-meta': 'true',
             children: [
-              jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }, children: entry.feed_title }, 'feed'),
-              entry.published_at ? jsx('span', { 'data-entry-date': 'true', title: publishedDate ? formatDateTimeObj(publishedDate) : '', style: { flexShrink: 0 }, children: publishedDate ? formatListDateObj(publishedDate, now) : '' }, 'date') : null,
+              jsx('span', { 'data-entry-feed': 'true', children: entry.feed_title }, 'feed'),
+              entry.published_at ? jsx('span', { 'data-entry-date': 'true', title: dateInfo ? dateInfo.dateTime : '', children: dateInfo?.date ? formatListDateObj(dateInfo.date, now) : '' }, 'date') : null,
               // Read state is the title's colour; the status word stays in the button's accessible name.
-              jsx('span', { 'data-entry-read-status': entry.status, style: VISUALLY_HIDDEN, children: entry.status === 'read' ? L.read : L.unread }, 'read-status'),
+              jsx('span', { 'data-entry-read-status': entry.status, children: entry.status === 'read' ? L.read : L.unread }, 'read-status'),
               // A fixed slot in every state, so a pending write's spinner never takes width from
               // the feed name or moves the date.
               jsx('span', {
@@ -3371,7 +3400,6 @@ function EntryOpenButton({ entry, selected, onOpen, notice = false, pending = fa
                 'data-entry-saving': pending ? 'true' : undefined,
                 title: pending ? L.saving : undefined,
                 'aria-label': pending ? L.saving : undefined,
-                style: STATUS_SLOT,
                 children: pending ? jsx(Codicon, { name: 'loading', size: 12, spinning: true }) : null
               }, 'status'),
               entry.starred ? jsx('span', { title: L.starred, 'aria-label': L.starred, children: jsx(Codicon, { name: 'star-full', size: 12 }) }, 'star') : null
@@ -3521,15 +3549,41 @@ function BackToList({ actions, showShortcuts }) {
  * nothing explains (programmatic, focus, anchoring, an exhausted or expired allowance) keeps the
  * list usable but never authorizes reads. Observer, resize, visibility and DOM lifecycle events
  * only reset baselines. */
-function ExposedRows({ state, actions }) {
+const SCROLL_IDLE_MS = 120
+const computeWindowAnchor = (first, visible, count, base, length, prevAnchor, prevFirst) => {
+  const maxAnchor = Math.max(base, base + length - count)
+  if (count <= visible) return Math.min(maxAnchor, Math.max(base, first - ROW_OVERSCAN))
+  const overscan = count - visible
+  const edge = Math.min(2, Math.floor(overscan / 2))
+  if (prevAnchor !== null) {
+    const needUp = first - edge < prevAnchor && prevAnchor > base
+    const needDown = first + visible + edge > prevAnchor + count && prevAnchor + count < base + length
+    if (!needUp && !needDown) return Math.min(maxAnchor, Math.max(base, prevAnchor))
+  }
+  const lead = prevFirst !== null && first > prevFirst ? edge
+    : prevFirst !== null && first < prevFirst ? overscan - edge
+    : ROW_OVERSCAN
+  return Math.min(maxAnchor, Math.max(base, first - lead))
+}
+
+const ExposedRows = memo(function ExposedRows({
+  entries, selectedId, baseIndex, listKey, queryGeneration, autoRead,
+  refreshing, loadingMore, exhausted, loadMoreError, pending, writeErrors,
+  actions, locale: _locale
+}) {
+  const state = {
+    entries, selectedId, baseIndex, listKey, queryGeneration, autoRead,
+    refreshing, loadingMore, exhausted, loadMoreError, pending, writeErrors
+  }
   const scrollerRef = useRef(null)
   const latest = useRef({ state, actions })
   latest.current = { state, actions }
-  // Rendered rows depend only on the first visible row, so re-render per 88px bucket, not per frame.
-  const [windowRange, setWindowRange] = useState(() => ({
-    // Remount the saved viewport immediately, so a returning keyboard reader can focus its row.
-    row: Math.floor((actions.listTopFor?.(state.queryGeneration) || 0) / ROW_HEIGHT), height: 600
-  }))
+  // Directional hysteresis window: re-render only when approaching the overscan edge (~4-5 rows),
+  // rather than on every 88px row crossing, while strictly preserving the DOM row cap.
+  const [windowRange, setWindowRange] = useState(() => {
+    const row = Math.floor((actions.listTopFor?.(queryGeneration) || 0) / ROW_HEIGHT)
+    return { anchor: Math.max(baseIndex || 0, row - ROW_OVERSCAN), height: 600 }
+  })
   // Same-value setState right after an update still schedules a bail-out render; skip the call.
   const rangeRef = useRef(windowRange)
   rangeRef.current = windowRange
@@ -3543,12 +3597,12 @@ function ExposedRows({ state, actions }) {
   }, [])
   // A refresh keeps the old rows on screen while it loads; the new page then starts at the top.
   // Programmatic upward motion, so it can never authorize a read.
-  const listKeyRef = useRef(state.listKey)
+  const listKeyRef = useRef(listKey)
   useLayoutEffect(() => {
-    if (listKeyRef.current === state.listKey) return
-    listKeyRef.current = state.listKey
+    if (listKeyRef.current === listKey) return
+    listKeyRef.current = listKey
     if (scrollerRef.current) scrollerRef.current.scrollTop = 0
-  }, [state.listKey])
+  }, [listKey])
   // Ends whatever trusted input was explaining motion, so the reader's own scrolling below is
   // never mistaken for the user's (set by the sampling effect).
   const ownMotionRef = useRef(null)
@@ -3556,24 +3610,56 @@ function ExposedRows({ state, actions }) {
   // on a visible row moves nothing. Programmatic, so it authorizes no read.
   useLayoutEffect(() => {
     const root = scrollerRef.current
-    if (!root || state.selectedId == null) return
-    const index = indexOfEntry(state.entries, state.selectedId)
+    if (!root || selectedId == null) return
+    const index = indexOfEntry(entries, selectedId)
     const height = Number(root.clientHeight) || 0
     if (index < 0 || height <= 0) return
-    const top = ((state.baseIndex || 0) + index) * ROW_HEIGHT
+    const top = ((baseIndex || 0) + index) * ROW_HEIGHT
     const current = Number(root.scrollTop) || 0
     const next = top < current ? top : top + ROW_HEIGHT > current + height ? top + ROW_HEIGHT - height : null
     if (next === null) return
     ownMotionRef.current?.()
     root.scrollTop = next
-  }, [state.selectedId])
+  }, [selectedId])
+
+  const autoReadMode = autoRead || DEFAULT_AUTO_READ
+  const scrollRead = autoReadMode === 'scroll'
 
   useEffect(() => {
     const root = scrollerRef.current
     if (!root) return undefined
     let frame = null
     let previous = null
+    let lastFirst = null
+    let lastOffTop = null
+    let cachedHeight = 0
     let epoch = 0
+    let sampleDidExpose = false
+    let scrollIdleTimer = null
+    let scrollingActive = false
+    const clearScrolling = () => {
+      if (scrollIdleTimer !== null) { clearTimeout(scrollIdleTimer); scrollIdleTimer = null }
+      if (scrollingActive) {
+        scrollingActive = false
+        root.removeAttribute('data-scrolling')
+      }
+    }
+    const markScrolling = () => {
+      if (!scrollingActive) {
+        scrollingActive = true
+        root.setAttribute('data-scrolling', 'true')
+      }
+      if (scrollIdleTimer !== null) clearTimeout(scrollIdleTimer)
+      scrollIdleTimer = setTimeout(() => {
+        scrollIdleTimer = null
+        if (scrollingActive) {
+          scrollingActive = false
+          root.removeAttribute('data-scrolling')
+        }
+      }, SCROLL_IDLE_MS)
+      scrollIdleTimer?.unref?.()
+    }
+    const onPointerMove = () => { if (scrollingActive) clearScrolling() }
     // Downward distance trusted input has explained: { settled, pending: [{ event, amount }],
     // lead, leadEvent, leadUntil, maxStep, until, moved, still, signature, epoch, autoRead }.
     // Events are judged once their propagation is over, so input an ancestor cancelled (no native
@@ -3598,14 +3684,21 @@ function ExposedRows({ state, actions }) {
       touch = null
       grant = null
       previous = null
+      lastOffTop = null
+      cachedHeight = 0
       endBar()
       latest.current.actions.resetScrollEvidence?.(false)
     }
     const visibleRect = () => {
+      if (!documentVisible() || !root.isConnected) return null
       const rect = root.getBoundingClientRect()
+      if (!(rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 &&
+          (!Number.isFinite(window.innerHeight) || rect.top < window.innerHeight) &&
+          (!Number.isFinite(window.innerWidth) || rect.left < window.innerWidth))) return null
       const style = window.getComputedStyle(root)
       // The fixed row origin is valid only for the explicitly zero-padding root.
       if ((parseFloat(style.paddingTop) || 0) !== 0 || (parseFloat(style.paddingBottom) || 0) !== 0 || (parseFloat(style.borderTopWidth) || 0) !== 0) return null
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return null
       // Chromium answers the whole ancestor chain natively (display, visibility, opacity) without
       // computing every ancestor's style from script on each sampled frame.
       if (typeof root.checkVisibility === 'function') {
@@ -3616,14 +3709,12 @@ function ExposedRows({ state, actions }) {
           if (ancestor.display === 'none' || ancestor.visibility === 'hidden' || ancestor.visibility === 'collapse' || Number(ancestor.opacity) === 0) return null
         }
       }
-      return documentVisible() && root.isConnected && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 &&
-        (!Number.isFinite(window.innerHeight) || rect.top < window.innerHeight) &&
-        (!Number.isFinite(window.innerWidth) || rect.left < window.innerWidth) &&
-        style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' ? rect : null
+      return rect
     }
+    let activeVerifiedRect = null
     const signatureOf = (rect, s) => `${rect.top}/${rect.height}/${rect.width}/${s.queryGeneration}`
     const releaseVisibility = latest.current.actions.registerListVisibility?.(id => {
-      const rect = visibleRect()
+      const rect = activeVerifiedRect || visibleRect()
       const s = latest.current.state
       if (!rect || !previous || previous.signature !== signatureOf(rect, s)) return false
       if (id === undefined) return true
@@ -3636,18 +3727,21 @@ function ExposedRows({ state, actions }) {
       const clipBottom = Math.min(rect.bottom, Number.isFinite(window.innerHeight) ? window.innerHeight : rect.bottom)
       const clipLeft = Math.max(0, rect.left)
       const clipRight = Math.min(rect.right, Number.isFinite(window.innerWidth) ? window.innerWidth : rect.right)
-      const noteExposed = latest.current.actions.noteExposed
+      const { noteExposed, isExposed } = latest.current.actions
       for (const element of root.children) {
-        if (!element.hasAttribute('data-entry-row')) continue
+        const rawId = element.getAttribute('data-entry-row')
+        if (rawId === null) continue
+        if (isExposed?.(rawId)) continue
         const card = element.getBoundingClientRect()
+        if (card.top >= clipBottom) break
         const shown = Math.max(0, Math.min(card.bottom, clipBottom) - Math.max(card.top, clipTop))
         const shownWidth = Math.max(0, Math.min(card.right, clipRight) - Math.max(card.left, clipLeft))
-        if (card.height > 0 && card.width > 0 && shown * shownWidth / (card.height * card.width) >= EXPOSURE_RATIO) noteExposed?.(element.getAttribute('data-entry-row'))
+        if (card.height > 0 && card.width > 0 && shown * shownWidth / (card.height * card.width) >= EXPOSURE_RATIO) noteExposed?.(rawId)
       }
     }
     /** What trusted input still explains for this exact layout, or null when nothing does. */
-    const allowance = (signature, autoRead) => {
-      if (!grant || grant.epoch !== epoch || grant.signature !== signature || grant.autoRead !== autoRead || now() > grant.until) return null
+    const allowance = (signature, mode) => {
+      if (!grant || grant.epoch !== epoch || grant.signature !== signature || grant.autoRead !== mode || now() > grant.until) return null
       for (const { event, amount } of grant.pending) if (!event.defaultPrevented) grant.settled += amount
       grant.pending = []
       return grant.settled + (now() <= grant.leadUntil && !grant.leadEvent.defaultPrevented ? grant.lead : 0)
@@ -3660,14 +3754,44 @@ function ExposedRows({ state, actions }) {
         grant = null
       }
     }
-    const sample = () => {
-      revokeCancelledTouch()
+    const updateWindowAndPrefetch = (s, a, top, height) => {
+      const base = s.baseIndex || 0
+      const first = Math.floor(top / ROW_HEIGHT)
+      a.setListViewport?.(first, top)
+      const visible = Math.ceil(height / ROW_HEIGHT)
+      const count = Math.min(MAX_DOM_ROWS, visible + ROW_OVERSCAN * 2)
+      const prev = rangeRef.current
+      const prevCount = Math.min(MAX_DOM_ROWS, Math.ceil(prev.height / ROW_HEIGHT) + ROW_OVERSCAN * 2)
+      const anchor = computeWindowAnchor(first, visible, count, base, s.entries.length, prevCount === count ? prev.anchor : null, lastFirst)
+      lastFirst = first
+      if (prev.anchor !== anchor || prevCount !== count) {
+        rangeRef.current = { anchor, height }
+        setWindowRange(rangeRef.current)
+      }
+      const end = (base + s.entries.length) * ROW_HEIGHT
+      const prefetchMargin = top > 0 ? Math.max(ROW_HEIGHT * 8, height) : ROW_HEIGHT * 3
+      if (top + height >= end - prefetchMargin && !s.loadingMore && !s.exhausted && !s.loadMoreError) void a.loadMore?.()
+      return first
+    }
+    const sample = knownRect => {
       if (frame !== null) window.cancelAnimationFrame(frame)
       frame = null
       const { state: s, actions: a } = latest.current
-      const rect = visibleRect()
       const top = Math.max(0, Number(root.scrollTop) || 0)
+      if (s.autoRead === 'off') {
+        if (cachedHeight <= 0) {
+          cachedHeight = Number(root.clientHeight) > 0 ? Number(root.clientHeight) : (Number(root.getBoundingClientRect().height) || 0)
+        }
+        if (cachedHeight <= 0) return null
+        if (lastOffTop !== null && top !== lastOffTop) markScrolling()
+        lastOffTop = top
+        updateWindowAndPrefetch(s, a, top, cachedHeight)
+        return null
+      }
+      revokeCancelledTouch()
+      const rect = knownRect && typeof knownRect === 'object' ? knownRect : visibleRect()
       if (!rect) { reset(); return null }
+      cachedHeight = rect.height
       const signature = signatureOf(rect, s)
       if (!previous || previous.signature !== signature) {
         reset()
@@ -3676,6 +3800,7 @@ function ExposedRows({ state, actions }) {
       const delta = previous ? top - previous.top : 0
       const base = s.baseIndex || 0
       const first = Math.floor(top / ROW_HEIGHT)
+      if (delta !== 0) markScrolling()
       if (delta > 0) {
         // A row crosses when its bottom falls in (previous.top, top]. Skip evicted rows.
         const start = Math.max(0, Math.floor(previous.top / ROW_HEIGHT) - base)
@@ -3691,13 +3816,20 @@ function ExposedRows({ state, actions }) {
             grant.moved = true
             grant.still = 0
             // Only the ID-based exposure from BEFORE the crossing can qualify a row.
-            if (crossed.length) a.noteScrollCrossings?.(crossed, s.queryGeneration)
+            if (crossed.length) {
+              activeVerifiedRect = rect
+              try { a.noteScrollCrossings?.(crossed, s.queryGeneration) } finally { activeVerifiedRect = null }
+            }
           } else grant = null // Unexplained motion: usable, never a read, and it ends the chain.
         }
       }
       // Exposure is the view at rest or under direct manipulation (finger, held scrollbar).
       // Rows that only flash past during one native smooth scroll were not read.
-      if (delta === 0 || touch || bar) expose(rect)
+      sampleDidExpose = false
+      if (delta === 0 || touch || bar) {
+        expose(rect)
+        sampleDidExpose = true
+      }
       previous = { top, signature }
       // Keep sampling while the list moves; the first unchanged frame is its resting view. Two
       // still frames after explained motion end that explanation (one may be a skipped frame).
@@ -3706,13 +3838,7 @@ function ExposedRows({ state, actions }) {
         schedule()
       } else if (grant?.moved && ++grant.still >= 2) grant = null
       else if (grant?.moved) schedule()
-      a.setListViewport?.(first, top)
-      if (rangeRef.current.row !== first || rangeRef.current.height !== rect.height) {
-        rangeRef.current = { row: first, height: rect.height }
-        setWindowRange(rangeRef.current)
-      }
-      const end = (base + s.entries.length) * ROW_HEIGHT
-      if (top + rect.height >= end - ROW_HEIGHT * 3 && !s.loadingMore && !s.exhausted && !s.loadMoreError) void a.loadMore?.()
+      updateWindowAndPrefetch(s, a, top, rect.height)
       return rect
     }
     const schedule = () => {
@@ -3721,28 +3847,34 @@ function ExposedRows({ state, actions }) {
     // Input explains only motion that follows it: anything already moved is judged first, under
     // whatever explained it then. Returns the verified rect, or null without a usable baseline.
     const before = () => {
-      const rect = frame !== null || (previous && (Number(root.scrollTop) || 0) !== previous.top) ? sample() : visibleRect()
-      return rect && previous && previous.signature === signatureOf(rect, latest.current.state) ? rect : null
+      sampleDidExpose = false
+      const top = Math.max(0, Number(root.scrollTop) || 0)
+      if (!previous || top !== previous.top) {
+        const rect = sample()
+        return rect && previous && previous.signature === signatureOf(rect, latest.current.state) ? rect : null
+      }
+      const rect = visibleRect()
+      if (!rect) { reset(); return null }
+      if (previous.signature !== signatureOf(rect, latest.current.state)) {
+        const synced = sample(rect)
+        return synced && previous && previous.signature === signatureOf(synced, latest.current.state) ? synced : null
+      }
+      return rect
     }
     // What is on screen when the user acts has been seen, even mid-way through a smooth scroll.
     const seen = () => {
       const rect = before()
-      if (rect) expose(rect)
+      if (rect && !sampleDidExpose) expose(rect)
       schedule()
       return rect
     }
     const stop = () => { before(); grant = null; schedule() }
-    const allow = (event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
-      const baseline = previous !== null
-      const at = epoch
-      const rect = seen()
-      // The first input after a reset (or one whose flush found a changed layout) only
-      // re-establishes the baseline; it explains nothing.
-      if (!rect || !baseline || at !== epoch) return
+    const creditGrant = (rect, event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
       const s = latest.current.state
       const signature = signatureOf(rect, s)
       if (allowance(signature, s.autoRead) === null) grant = { settled: 0, pending: [], until: 0, moved: false, still: 0, signature, epoch, autoRead: s.autoRead }
-      grant.pending.push({ event, amount })
+      if (event.cancelable === false) grant.settled += amount
+      else grant.pending.push({ event, amount })
       // New input explains motion still to come: the rest that ends it is measured from here.
       grant.moved = false
       grant.still = 0
@@ -3752,6 +3884,35 @@ function ExposedRows({ state, actions }) {
       // A fling decelerates: no single frame of it may outrun the finger that started it.
       grant.maxStep = maxStep
       grant.until = Math.max(grant.until, now() + ms)
+    }
+    const allow = (event, amount, opts = {}) => {
+      const baseline = previous !== null
+      const at = epoch
+      // Passive (uncancelable) wheel/touch events in Chromium may arrive after the compositor
+      // has already applied their scroll delta to root.scrollTop. Credit this trusted input
+      // before judging that bounded delta so compositor-thread scrolling works without blocking.
+      if (event.cancelable === false && baseline && amount > 0) {
+        const top = Math.max(0, Number(root.scrollTop) || 0)
+        if (top > previous.top) {
+          const rect = visibleRect()
+          const s = latest.current.state
+          if (!rect || previous.signature !== signatureOf(rect, s)) {
+            sample()
+            return
+          }
+          const hadActive = allowance(previous.signature, s.autoRead) !== null && grant.moved
+          creditGrant(rect, event, amount, opts)
+          sampleDidExpose = false
+          const afterRect = sample(rect)
+          if (afterRect && hadActive && !sampleDidExpose) expose(afterRect)
+          return
+        }
+      }
+      const rect = seen()
+      // The first input after a reset (or one whose flush found a changed layout) only
+      // re-establishes the baseline; it explains nothing.
+      if (!rect || !baseline || at !== epoch) return
+      creditGrant(rect, event, amount, opts)
     }
     const modified = event => event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
     const wheel = event => {
@@ -3823,7 +3984,10 @@ function ExposedRows({ state, actions }) {
       const net = previous.top - token.top
       const pointer = event.clientY - token.y
       const ratio = Math.max(0, range - height) / Math.max(24, height / 2)
-      if (pointer > 0 && net > 0 && net <= pointer * ratio + ROW_HEIGHT) latest.current.actions.noteScrollCrossings?.([...token.crossed], s.queryGeneration)
+      if (pointer > 0 && net > 0 && net <= pointer * ratio + ROW_HEIGHT) {
+        activeVerifiedRect = rect
+        try { latest.current.actions.noteScrollCrossings?.([...token.crossed], s.queryGeneration) } finally { activeVerifiedRect = null }
+      }
     }
     const pointerDown = event => {
       // A press (click, middle-button autoscroll, scrollbar) explains no later motion by itself.
@@ -3838,21 +4002,29 @@ function ExposedRows({ state, actions }) {
       bar = { id: event.pointerId, y: event.clientY, top: previous.top, signature: previous.signature, epoch, crossed: new Set() }
       for (const type of barTypes) window.addEventListener(type, barEvent, true)
     }
-    const layout = () => { reset(); schedule() }
+    const layout = entriesArg => {
+      const h = entriesArg?.[0]?.contentRect?.height
+      reset()
+      if (Number.isFinite(h) && h > 0) cachedHeight = h
+      schedule()
+    }
     // A remount of the same query (the narrow article view unmounts the list) resumes where the
     // reader was. Programmatic: the first sample takes it as the baseline, never as a crossing.
     const resumeTop = latest.current.actions.listTopFor?.(latest.current.state.queryGeneration) || 0
     if (resumeTop > 0) root.scrollTop = resumeTop
-    // Blocking (never-cancelling) wheel/touch listeners keep Chromium's order: the first event
-    // of a gesture is handled before the native scroll it causes. Nothing here calls preventDefault.
+    // Passive scroll/wheel/touch listeners keep Chromium's compositor-thread fast scrolling path
+    // active with zero main-thread blocking. Nothing here calls preventDefault.
     root.addEventListener('scroll', schedule, { passive: true })
-    root.addEventListener('wheel', wheel, { passive: false })
-    root.addEventListener('touchstart', touchStart, { passive: false })
-    root.addEventListener('touchmove', touchMove, { passive: false })
-    root.addEventListener('touchend', touchEnd)
-    root.addEventListener('touchcancel', layout)
-    root.addEventListener('keydown', key)
-    root.addEventListener('pointerdown', pointerDown)
+    root.addEventListener('pointermove', onPointerMove, { passive: true })
+    if (scrollRead) {
+      root.addEventListener('wheel', wheel, { passive: true })
+      root.addEventListener('touchstart', touchStart, { passive: true })
+      root.addEventListener('touchmove', touchMove, { passive: true })
+      root.addEventListener('touchend', touchEnd, { passive: true })
+      root.addEventListener('touchcancel', layout, { passive: true })
+      root.addEventListener('keydown', key)
+      root.addEventListener('pointerdown', pointerDown)
+    }
     document.addEventListener('visibilitychange', layout)
     window.addEventListener('resize', layout)
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(layout) : null
@@ -3865,6 +4037,7 @@ function ExposedRows({ state, actions }) {
     schedule()
     return () => {
       ownMotionRef.current = null
+      clearScrolling()
       reset()
       if (frame !== null) window.cancelAnimationFrame(frame)
       frame = null
@@ -3873,50 +4046,55 @@ function ExposedRows({ state, actions }) {
       intersection?.disconnect()
       releaseVisibility?.()
       root.removeEventListener('scroll', schedule)
-      root.removeEventListener('wheel', wheel)
-      root.removeEventListener('touchstart', touchStart)
-      root.removeEventListener('touchmove', touchMove)
-      root.removeEventListener('touchend', touchEnd)
-      root.removeEventListener('touchcancel', layout)
-      root.removeEventListener('keydown', key)
-      root.removeEventListener('pointerdown', pointerDown)
+      root.removeEventListener('pointermove', onPointerMove)
+      if (scrollRead) {
+        root.removeEventListener('wheel', wheel)
+        root.removeEventListener('touchstart', touchStart)
+        root.removeEventListener('touchmove', touchMove)
+        root.removeEventListener('touchend', touchEnd)
+        root.removeEventListener('touchcancel', layout)
+        root.removeEventListener('keydown', key)
+        root.removeEventListener('pointerdown', pointerDown)
+      }
       document.removeEventListener('visibilitychange', layout)
       window.removeEventListener('resize', layout)
     }
-  }, [state.queryGeneration, actions])
+  }, [queryGeneration, actions, scrollRead])
 
-  useEffect(() => { sampleRef.current?.() }, [state.entries, state.autoRead, windowRange])
-  const base = state.baseIndex || 0
-  const start = Math.min(state.entries.length, Math.max(0, windowRange.row - base - ROW_OVERSCAN))
+  useEffect(() => { sampleRef.current?.() }, [entries.length, baseIndex, listKey, autoRead])
+  useEffect(() => { if (autoRead !== 'off') sampleRef.current?.() }, [windowRange, autoRead])
+  const base = baseIndex || 0
   const count = Math.min(MAX_DOM_ROWS, Math.ceil(windowRange.height / ROW_HEIGHT) + ROW_OVERSCAN * 2)
-  const end = Math.min(state.entries.length, start + count)
+  const start = Math.min(entries.length, Math.max(0, windowRange.anchor - base))
+  const end = Math.min(entries.length, start + count)
+  const onOpen = actions.openClickedEntry || actions.openEntry
   return jsxs('div', {
     ref: scrollerRef,
     'data-list-scroller': 'true',
     tabIndex: 0,
     role: 'region',
     'aria-label': L.articleList,
-    'aria-busy': state.refreshing ? true : undefined,
+    'aria-busy': refreshing ? true : undefined,
     style: { flex: '1 1 0', minHeight: 0, padding: 0, border: 0, overflow: 'auto', overflowAnchor: 'none' },
     children: [
       jsx('div', { 'data-top-spacer': 'true', 'aria-hidden': true, style: { height: (base + start) * ROW_HEIGHT } }, 'top'),
-      ...state.entries.slice(start, end).map((entry, i) => jsx(EntryRow, {
-        entry, selected: entry.id === state.selectedId, onOpen: actions.openClickedEntry || actions.openEntry,
-        error: state.writeErrors?.[entry.id], index: base + start + i,
-        pending: Boolean(state.pending?.[entry.id]?.read), now: minute, locale: activeLocale
+      ...entries.slice(start, end).map((entry, i) => jsx(EntryRow, {
+        entry, selected: entry.id === selectedId, onOpen,
+        error: writeErrors?.[entry.id], index: base + start + i,
+        pending: Boolean(pending?.[entry.id]?.read), now: minute, locale: activeLocale
       }, 'row-' + entry.id)),
-      jsx('div', { 'data-bottom-spacer': 'true', 'aria-hidden': true, style: { height: (state.entries.length - end) * ROW_HEIGHT } }, 'bottom'),
+      jsx('div', { 'data-bottom-spacer': 'true', 'aria-hidden': true, style: { height: (entries.length - start) * ROW_HEIGHT } }, 'bottom'),
       jsxs('div', { 'data-stream-footer': 'true', style: { padding: '0.75rem', color: T.muted }, children: [
-        state.loadMoreError ? jsx('span', { role: 'status', children: state.loadMoreError }, 'error') : null,
-        state.exhausted ? null : jsx(Button, {
-          'data-load-more': 'true', disabled: Boolean(state.loadingMore),
-          onClick: state.loadMoreError ? actions.retryLoadMore : actions.loadMore,
-          children: state.loadingMore ? L.loading : state.loadMoreError ? L.retryLoadMore : L.loadMore
+        loadMoreError ? jsx('span', { role: 'status', children: loadMoreError }, 'error') : null,
+        exhausted ? null : jsx(Button, {
+          'data-load-more': 'true', disabled: Boolean(loadingMore),
+          onClick: loadMoreError ? actions.retryLoadMore : actions.loadMore,
+          children: loadingMore ? L.loading : loadMoreError ? L.retryLoadMore : L.loadMore
         }, 'more')
       ] }, 'footer')
     ]
   }, 'rows')
-}
+})
 
 /** A trailing check, as the host's own dropdown checkbox items draw it. */
 const menuCheck = checked => jsx('span', {
@@ -4146,7 +4324,11 @@ const ListRegion = memo(function ListRegion({
       ? jsx(EmptyState, { title: L.noMatches(state.search),  }, 'no-matches')
       : jsx(EmptyState, { title: L.emptyList,  }, 'empty')
   } else {
-    body = jsx(ExposedRows, { state, actions }, 'rows')
+    body = jsx(ExposedRows, {
+      entries, selectedId, baseIndex, listKey, queryGeneration, autoRead,
+      refreshing, loadingMore, exhausted, loadMoreError, pending, writeErrors,
+      actions, locale: _locale
+    }, 'rows')
   }
 
   return jsxs(
@@ -4809,6 +4991,7 @@ function createReaderActions({ store, handoff, openExternal, copyToClipboard, sa
     markAllRead: capture => store.markAllRead(capture),
     dismissBulkNotice: () => store.dismissBulkNotice(),
     noteExposed: id => store.noteExposed(id),
+    isExposed: id => store.isExposed(id),
     setAutoRead: mode => {
       if (store.setAutoRead(mode) && typeof savePreference === 'function') {
         try {

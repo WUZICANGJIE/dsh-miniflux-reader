@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
-import React from 'react'
+import React, { useSyncExternalStore } from 'react'
 import { createMinifluxService, parseRequestJSON, safeLink } from '../src/server/service.js'
 import { createReader } from '../src/client/reader.js'
 import { createAdapter } from '../src/client/adapter.js'
+import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
 import { primitives } from './fixtures/reader.mjs'
 import { mount, settle } from './fixtures/mount.mjs'
-import { createLibrary } from './fixtures/library.mjs'
+import { createLibrary, writeCalls } from './fixtures/library.mjs'
 
 test('parseRequestJSON enforces strict duplicate/escape/nesting/syntax checks on small and large bodies', () => {
   assert.throws(() => parseRequestJSON('{"a":1,"\\u0061":2}'), { status: 400 })
@@ -395,4 +396,241 @@ test('scroll crossing checks avoid redundant visibilityProbe calls per candidate
   // 1 batch-level check + 10 candidate checks + 1 scheduleAutomatic check = 12 (previously 22).
   assert.equal(probes, 12)
   assert.equal(store.getScrollBounds().candidates, 10)
+})
+
+test('list scroller registers passive wheel/touch listeners in scroll mode and none in off mode', async t => {
+  const I = createReader(React, primitives).internals
+  const lib = createLibrary({ count: 50, newest: 2000 })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'passive-test' }, isVisible: () => true })
+  t.after(() => store.dispose())
+  await store.init()
+  const actions = I.createReaderActions({ store })
+
+  const proto = Object.getPrototypeOf(document.createElement('div'))
+  const origAdd = proto.addEventListener
+  const added = []
+  proto.addEventListener = function (type, listener, options) {
+    if (this.hasAttribute?.('data-list-scroller')) added.push({ type, options })
+    return origAdd.call(this, type, listener, options)
+  }
+  t.after(() => { proto.addEventListener = origAdd })
+
+  function Live() {
+    const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
+    return React.createElement(I.ReaderView, { state, actions, layout: 'wide' })
+  }
+  const m = await mount(React.createElement(Live))
+  t.after(() => m.unmount())
+
+  for (const type of ['scroll', 'pointermove', 'wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    const entry = added.find(item => item.type === type)
+    assert.ok(entry, `expected ${type} listener in scroll mode`)
+    assert.equal(entry.options?.passive, true, `${type} listener must be passive`)
+  }
+
+  // Switching to autoRead=off detaches scroll-authorization listeners so scrolling stays compositor-only.
+  added.length = 0
+  await settle(() => store.setAutoRead('off'))
+  for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'keydown', 'pointerdown']) {
+    assert.equal(added.some(item => item.type === type), false, `unexpected ${type} listener in off mode`)
+  }
+  assert.equal(added.find(item => item.type === 'scroll')?.options?.passive, true)
+})
+
+test('compositor-scrolled passive wheel (cancelable=false) marks exposed rows safely and rejects leaps/jumps', async t => {
+  const I = createReader(React, primitives).internals
+  const saved = {
+    style: window.getComputedStyle,
+    raf: window.requestAnimationFrame,
+    caf: window.cancelAnimationFrame,
+    ro: globalThis.ResizeObserver
+  }
+  const proto = Object.getPrototypeOf(document.createElement('div'))
+  const origRect = proto.getBoundingClientRect
+  const frames = new Map()
+  let seq = 0
+  let root = null
+  const height = 352
+  let rowRectCalls = 0
+  let scrollerRectCalls = 0
+  window.getComputedStyle = el => ({ display: 'block', visibility: 'visible', opacity: '1', ...el.style })
+  window.requestAnimationFrame = cb => { const id = ++seq; frames.set(id, cb); return id }
+  window.cancelAnimationFrame = id => frames.delete(id)
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+  proto.getBoundingClientRect = function () {
+    if (this.hasAttribute('data-list-scroller')) {
+      scrollerRectCalls++
+      return { top: 0, bottom: height, height, width: 320, left: 0, right: 320 }
+    }
+    if (this.hasAttribute('data-entry-row')) {
+      rowRectCalls++
+      const top = Number(this.getAttribute('data-row-index')) * 88 - (root?.scrollTop || 0)
+      return { top, bottom: top + 88, height: 88, width: 320, left: 0, right: 320 }
+    }
+    return origRect.call(this)
+  }
+  t.after(() => {
+    window.getComputedStyle = saved.style
+    window.requestAnimationFrame = saved.raf
+    window.cancelAnimationFrame = saved.caf
+    globalThis.ResizeObserver = saved.ro
+    proto.getBoundingClientRect = origRect
+  })
+
+  setVisibility('visible')
+  const lib = createLibrary({ count: 60, newest: 5000 })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'passive-wheel' }, isVisible: () => true })
+  t.after(() => store.dispose())
+  await store.init()
+  const actions = I.createReaderActions({ store })
+  function Live() {
+    const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
+    return React.createElement(I.ReaderView, { state, actions, layout: 'wide' })
+  }
+  const m = await mount(React.createElement(Live))
+  t.after(() => m.unmount())
+  root = m.$('[data-list-scroller]')
+  const tick = () => settle(() => { const all = [...frames.values()]; frames.clear(); all.forEach(fn => fn(0)) })
+  const delay = () => settle(() => new Promise(r => setTimeout(r, 180)))
+  const readIds = () => writeCalls(lib.fixture).filter(c => c.bare === '/entries/status').flatMap(c => c.opts.body.entry_ids)
+
+  await tick(); await tick()
+  assert.equal(store.isExposed(5000), true)
+  assert.equal(store.isExposed(4997), true)
+  assert.equal(store.isExposed(4996), false)
+
+  // 1. Passive compositor scroll: compositor updated scrollTop before wheel(cancelable=false) fired.
+  rowRectCalls = 0
+  await settle(() => {
+    root.scrollTop = 176
+    const w = new FakeEvent('wheel', { cancelable: false })
+    w.deltaY = 176
+    w.deltaMode = 0
+    root.dispatchEvent(w)
+  })
+  assert.equal(root.getAttribute('data-scrolling'), 'true', 'active scroll suppresses row hover repaints')
+  await tick(); await delay()
+  assert.deepEqual(readIds(), [5000, 4999])
+  // Already-exposed rows were skipped without re-measuring their rects.
+  assert.ok(rowRectCalls <= 6, `expected already-exposed rows to be skipped, got ${rowRectCalls} row rect reads`)
+
+  // Moving pointer clears data-scrolling immediately so hover returns without waiting for idle.
+  await settle(() => root.dispatchEvent(new FakeEvent('pointermove')))
+  assert.equal(root.getAttribute('data-scrolling'), null)
+
+  // 2. Oversized programmatic jump during a small passive wheel must be refused.
+  await settle(() => {
+    root.scrollTop = 1200
+    const w = new FakeEvent('wheel', { cancelable: false })
+    w.deltaY = 88
+    w.deltaMode = 0
+    root.dispatchEvent(w)
+  })
+  await tick(); await delay()
+  assert.deepEqual(readIds(), [5000, 4999], 'oversized jump exceeded passive wheel delta')
+
+  // 3. In autoRead=off mode, scrolling performs zero scroller/row rect reads.
+  await settle(() => store.setAutoRead('off'))
+  await tick()
+  scrollerRectCalls = 0
+  rowRectCalls = 0
+  for (let top = 1288; top <= 1728; top += 88) {
+    await settle(() => { root.scrollTop = top; root.dispatchEvent(new FakeEvent('scroll')) })
+    await tick()
+  }
+  assert.equal(scrollerRectCalls, 0, 'autoRead=off should use cached viewport height while scrolling')
+  assert.equal(rowRectCalls, 0)
+})
+
+test('virtual window hysteresis, absolute row geometry, batched store emits, and ExposedRows memo isolation', async t => {
+  const source = await readFile(new URL('../src/client/reader.js', import.meta.url), 'utf8')
+  globalThis.__SCROLL_PERF__ = { exposedRows: 0 }
+  t.after(() => { delete globalThis.__SCROLL_PERF__ })
+  const instrumented = source
+    .replace(/(const ExposedRows = memo\(function ExposedRows\([\s\S]*?\)\s*\{)/, '$1 globalThis.__SCROLL_PERF__.exposedRows++;')
+    .replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))
+  const { createReader: loadInst } = await import('data:text/javascript;base64,' + Buffer.from(instrumented).toString('base64'))
+  const I = loadInst(React, primitives).internals
+
+  // Check CSS compositing, containment, and scroll-hover suppression rules exist and stay scoped.
+  assert.ok(I.READER_CSS.includes('[data-list-scroller]) { background: var(--dsw-alias-bg-base); contain: layout style paint; position: relative; }'))
+  assert.ok(I.READER_CSS.includes('[data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover'))
+  assert.ok(I.READER_CSS.includes('contain: layout style paint;'))
+
+  const saved = { raf: window.requestAnimationFrame, caf: window.cancelAnimationFrame, ro: globalThis.ResizeObserver }
+  const proto = Object.getPrototypeOf(document.createElement('div'))
+  const origRect = proto.getBoundingClientRect
+  const frames = new Map()
+  let seq = 0
+  const height = 352
+  window.requestAnimationFrame = cb => { const id = ++seq; frames.set(id, cb); return id }
+  window.cancelAnimationFrame = id => frames.delete(id)
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+  proto.getBoundingClientRect = function () {
+    if (this.hasAttribute('data-list-scroller')) return { top: 0, bottom: height, height, width: 320, left: 0, right: 320 }
+    return origRect.call(this)
+  }
+  t.after(() => {
+    window.requestAnimationFrame = saved.raf
+    window.cancelAnimationFrame = saved.caf
+    globalThis.ResizeObserver = saved.ro
+    proto.getBoundingClientRect = origRect
+  })
+
+  const lib = createLibrary({ count: 100, newest: 6000 })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'hysteresis-test' }, autoRead: 'off', isVisible: () => true })
+  t.after(() => store.dispose())
+  await store.init()
+
+  // Batched store emits: loadMore settles entries + loadingMore=false in one emit (2 total: start + settle).
+  let loadMoreEmits = 0
+  const unsubLoad = store.subscribe(() => { loadMoreEmits++ })
+  await store.loadMore()
+  unsubLoad()
+  assert.equal(loadMoreEmits, 2, 'loadMore should emit once on start and once on settlement')
+  assert.equal(store.getState().loadingMore, false)
+
+  // Batched write emits: setRead settles entries + pending decrement in one emit (2 total: pending + settle).
+  let writeEmits = 0
+  const unsubWrite = store.subscribe(() => { writeEmits++ })
+  await store.setRead(6000, true)
+  unsubWrite()
+  assert.equal(writeEmits, 2, 'setRead should emit once on enqueue and once on atomic settlement')
+  assert.equal(store.getState().pending[6000], undefined)
+
+  const actions = I.createReaderActions({ store })
+  function Live() {
+    const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
+    return React.createElement(I.ReaderView, { state, actions, layout: 'wide' })
+  }
+  const m = await mount(React.createElement(Live))
+  t.after(() => m.unmount())
+  const root = m.$('[data-list-scroller]')
+  const tick = () => settle(() => { const all = [...frames.values()]; frames.clear(); all.forEach(fn => fn(0)) })
+  await tick(); await tick()
+
+  // 1. Non-scroller toolbar state (shortcuts panel) skips ExposedRows via memo.
+  globalThis.__SCROLL_PERF__.exposedRows = 0
+  await settle(() => store.toggleShortcuts())
+  assert.equal(globalThis.__SCROLL_PERF__.exposedRows, 0, 'shortcuts toggle must not re-render ExposedRows')
+  await settle(() => store.toggleShortcuts())
+
+  // 2. Hysteresis virtual windowing: scrolling 10 rows (880px) triggers <= 2 re-windows instead of 10.
+  globalThis.__SCROLL_PERF__.exposedRows = 0
+  for (let row = 1; row <= 10; row++) {
+    await settle(() => { root.scrollTop = row * 88; root.dispatchEvent(new FakeEvent('scroll')) })
+    await tick()
+  }
+  assert.ok(globalThis.__SCROLL_PERF__.exposedRows <= 2, `expected <= 2 virtual window shifts across 10 rows, got ${globalThis.__SCROLL_PERF__.exposedRows}`)
+
+  // 3. Row cap, absolute row tops, and constant combined spacer height.
+  const rows = m.$$('[data-entry-row]')
+  assert.ok(rows.length <= 12, `DOM rows ${rows.length} exceeded cap 12`)
+  for (const row of rows) {
+    const idx = Number(row.getAttribute('data-row-index'))
+    assert.equal(Number.parseFloat(row.style.top), idx * 88)
+  }
+  const topH = Number.parseFloat(m.$('[data-top-spacer]').style.height)
+  const bottomH = Number.parseFloat(m.$('[data-bottom-spacer]').style.height)
+  assert.equal(topH + bottomH, (store.getState().baseIndex + store.getState().entries.length) * 88)
 })
