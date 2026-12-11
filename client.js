@@ -146,6 +146,11 @@
       dismiss: "Dismiss",
       backToList: "Back to list",
       markAllRead: "Mark all read",
+      markingAllRead: "Marking\u2026",
+      bulkPending: (label) => "Marking " + label + "\u2026",
+      bulkElapsed: (seconds) => Math.max(0, Math.floor(Number(seconds) || 0)) + "s",
+      bulkHoldRemaining: (remaining) => String(remaining),
+      bulkHoldTooltip: "Edits paused",
       bulkStale: "Nothing was marked read. The collection, search or profile changed before sending.",
       bulkBlocked: "Nothing was marked read. An earlier change has an uncertain outcome, so a bulk change cannot be sent safely.",
       bulkBusy: "Nothing was marked read. Too many changes are waiting; try again in a moment.",
@@ -153,10 +158,11 @@
       bulkLeft: "Mark all read finished after the collection or profile changed here, so this view does not show its result.",
       bulkUnknown: "The outcome of Mark all read is unknown: Miniflux may still apply it.",
       bulkUnverified: "Miniflux accepted Mark all read, but the result could not be read back. The list was refreshed from Miniflux.",
-      bulkHold: "Mark all read has an unknown outcome in Miniflux. Every further change in this account is paused for 10 minutes while Miniflux may still apply it; switching connection/profile, refreshing or reopening this page does not shorten that. Reading still works.",
-      bulkWaiting: "An earlier Mark all read in this account is still waiting for Miniflux. Changes here stay paused until it settles; reading still works.",
+      bulkHold: "Outcome unknown. Edits paused; reading still works.",
+      bulkHoldTimed: "Outcome unknown. Edits paused 10m; reading still works.",
+      bulkWaiting: "Still running. Edits paused; reading still works.",
       bulkInFlight: "requested from an earlier view of this page; its outcome is not known yet.",
-      bulkHeld: "Changes are paused: an earlier Mark all read has an unknown outcome.",
+      bulkHeld: "Edits paused; reading still works.",
       readingTime: (minutes) => minutes + " min read",
       saving: "Saving to Miniflux\u2026",
       articleList: "Article list",
@@ -283,6 +289,11 @@
       dismiss: "\u5173\u95ED",
       backToList: "\u8FD4\u56DE\u5217\u8868",
       markAllRead: "\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB",
+      markingAllRead: "\u6B63\u5728\u6807\u8BB0\u2026",
+      bulkPending: (label) => "\u6B63\u5728\u6807\u8BB0\u201C" + label + "\u201D\u2026",
+      bulkElapsed: (seconds) => Math.max(0, Math.floor(Number(seconds) || 0)) + " \u79D2",
+      bulkHoldRemaining: (remaining) => "\u5269\u4F59 " + remaining,
+      bulkHoldTooltip: "\u6682\u505C\u66F4\u6539\u4E2D",
       bulkStale: "\u672A\u6807\u8BB0\u4EFB\u4F55\u6587\u7AE0\u3002\u53D1\u9001\u524D\u6240\u9009\u7684\u96C6\u5408\u3001\u641C\u7D22\u5185\u5BB9\u6216\u914D\u7F6E\u6587\u4EF6\u5DF2\u7ECF\u53D8\u5316\u3002",
       bulkBlocked: "\u672A\u6807\u8BB0\u4EFB\u4F55\u6587\u7AE0\u3002\u4E4B\u524D\u7684\u4E00\u9879\u66F4\u6539\u7ED3\u679C\u4E0D\u786E\u5B9A\uFF0C\u65E0\u6CD5\u5B89\u5168\u5730\u53D1\u9001\u6279\u91CF\u66F4\u6539\u3002",
       bulkBusy: "\u672A\u6807\u8BB0\u4EFB\u4F55\u6587\u7AE0\u3002\u7B49\u5F85\u4E2D\u7684\u66F4\u6539\u592A\u591A\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002",
@@ -290,10 +301,11 @@
       bulkLeft: "\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\u5B8C\u6210\u65F6\uFF0C\u8FD9\u91CC\u7684\u96C6\u5408\u6216\u914D\u7F6E\u6587\u4EF6\u5DF2\u7ECF\u53D8\u5316\uFF0C\u6240\u4EE5\u8FD9\u4E2A\u89C6\u56FE\u4E0D\u663E\u793A\u5B83\u7684\u7ED3\u679C\u3002",
       bulkUnknown: "\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\u7684\u7ED3\u679C\u672A\u77E5\uFF1AMiniflux \u4ECD\u53EF\u80FD\u6267\u884C\u5B83\u3002",
       bulkUnverified: "Miniflux \u5DF2\u63A5\u53D7\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\uFF0C\u4F46\u65E0\u6CD5\u8BFB\u56DE\u7ED3\u679C\u3002\u5217\u8868\u5DF2\u4ECE Miniflux \u91CD\u65B0\u52A0\u8F7D\u3002",
-      bulkHold: "\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\u5728 Miniflux \u4E2D\u7684\u7ED3\u679C\u672A\u77E5\u3002\u5728 Miniflux \u4ECD\u53EF\u80FD\u6267\u884C\u5B83\u671F\u95F4\uFF0C\u8FD9\u4E2A\u8D26\u6237\u7684\u6240\u6709\u540E\u7EED\u66F4\u6539\u6682\u505C 10 \u5206\u949F\uFF1B\u5207\u6362\u8FDE\u63A5\u6216\u914D\u7F6E\u6587\u4EF6\u3001\u5237\u65B0\u6216\u91CD\u65B0\u6253\u5F00\u6B64\u9875\u9762\u90FD\u4E0D\u4F1A\u7F29\u77ED\u3002\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
-      bulkWaiting: "\u8FD9\u4E2A\u8D26\u6237\u4E4B\u524D\u7684\u4E00\u6B21\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\u4ECD\u5728\u7B49\u5F85 Miniflux\u3002\u5B83\u5B8C\u6210\u4E4B\u524D\uFF0C\u8FD9\u91CC\u7684\u66F4\u6539\u4FDD\u6301\u6682\u505C\uFF1B\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
+      bulkHold: "\u7ED3\u679C\u672A\u77E5\uFF0C\u6682\u505C\u66F4\u6539\uFF0C\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
+      bulkHoldTimed: "\u7ED3\u679C\u672A\u77E5\uFF0C\u6682\u505C\u66F4\u6539 10 \u5206\u949F\uFF0C\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
+      bulkWaiting: "\u6B63\u5728\u5904\u7406\u4E2D\uFF0C\u6682\u505C\u66F4\u6539\uFF0C\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
       bulkInFlight: "\u7531\u6B64\u9875\u9762\u4E4B\u524D\u7684\u89C6\u56FE\u53D1\u8D77\uFF0C\u7ED3\u679C\u5C1A\u672A\u77E5\u6653\u3002",
-      bulkHeld: "\u66F4\u6539\u5DF2\u6682\u505C\uFF1A\u4E4B\u524D\u7684\u4E00\u6B21\u201C\u5168\u90E8\u6807\u4E3A\u5DF2\u8BFB\u201D\u7ED3\u679C\u672A\u77E5\u3002",
+      bulkHeld: "\u6682\u505C\u66F4\u6539\u4E2D\uFF0C\u9605\u8BFB\u4E0D\u53D7\u5F71\u54CD\u3002",
       readingTime: (minutes) => "\u7EA6 " + minutes + " \u5206\u949F\u8BFB\u5B8C",
       saving: "\u6B63\u5728\u4FDD\u5B58\u5230 Miniflux\u2026",
       articleList: "\u6587\u7AE0\u5217\u8868",
@@ -470,6 +482,7 @@
     };
     const markAllNotSent = (error) => notAppliedDetail(error, MARK_ALL_NOT_APPLIED);
     const markAllUnknownText = (error) => {
+      if (error?.name === "AbortError") return L.bulkUnknown;
       const text = errorText(error, L.bulkUnknown);
       return text.startsWith(MARK_ALL_NOT_APPLIED) ? L.bulkUnknown : text;
     };
@@ -614,7 +627,7 @@
       const holdView = () => {
         const entry = heldEntry();
         if (!entry) return null;
-        return entry.state === "unknown" ? { label: entry.label, detail: entry.detail } : { label: entry.label, detail: L.bulkInFlight, pending: true };
+        return entry.state === "unknown" ? { label: entry.label, detail: entry.detail, until: entry.until } : { label: entry.label, detail: L.bulkInFlight, pending: true };
       };
       let capacityPausedUntil = 0;
       const capacityPaused = () => capacityPausedUntil !== 0 && now() < capacityPausedUntil;
@@ -1076,7 +1089,7 @@
         if (disposed) return;
         const next = holdView();
         const prev = state.bulkHold;
-        if (prev === next || prev && next && prev.label === next.label && prev.detail === next.detail && prev.pending === next.pending) return;
+        if (prev === next || prev && next && prev.label === next.label && prev.detail === next.detail && prev.pending === next.pending && prev.until === next.until) return;
         if (next) resetEvidence(listVisible);
         patch({ bulkHold: next });
       };
@@ -1126,7 +1139,7 @@
         queuedWrites += 1;
         const generation = scopeGeneration;
         const owned = () => !disposed && generation === scopeGeneration;
-        patch({ bulk: { status: "pending", label: capture.label } });
+        patch({ bulk: { status: "pending", label: capture.label, startedAt: now() } });
         run.promise = writeChain.then(async () => {
           const refusal = bulkRefusal(capture);
           if (refusal) {
@@ -1135,7 +1148,7 @@
           }
           let body;
           try {
-            body = await rest("/entries/mark-all-read", { method: "PUT", body: { ...capture.body } });
+            body = await rest("/entries/mark-all-read", { method: "PUT", body: { ...capture.body }, timeoutMs: MARK_ALL_TIMEOUT_MS });
           } catch (error) {
             const detail = markAllNotSent(error);
             if (!detail) return holdBulk(token, markAllUnknownText(error));
@@ -1627,8 +1640,9 @@
           const queryGeneration = clickQueryGeneration;
           const scopeAtClick = scopeGeneration;
           const clickedAtSeq = writeSeq;
+          const held = accountHeld();
           const uncertain = entry?.uncertain === true || unconfirmedWrites.has(id) || overrides.get(id)?.uncertain;
-          const shouldRead = entry?.status === "unread" && !uncertain && !state.pending[id]?.read;
+          const shouldRead = !held && entry?.status === "unread" && !uncertain && !state.pending[id]?.read;
           let intent;
           let intentRefused = false;
           if (shouldRead) {
@@ -1641,6 +1655,7 @@
           if (scopeAtClick !== scopeGeneration || queryGeneration !== clickQueryGeneration || !liveScopeMatches()) {
             return body.then(() => ({ status: "stale" }));
           }
+          if (held) return body.then(() => ({ status: "uncertain" }));
           if (uncertain) {
             patch({ writeErrors: withErrors([id], L.writeUncertain) });
             return body.then(() => ({ status: "uncertain" }));
@@ -2465,6 +2480,7 @@
     const MAX_SUMMARY_CHARS = 12e3;
     const MAX_SUMMARY_PROMPT_CHARS = 12e3;
     const SUMMARY_TIMEOUT_MS = 7e4;
+    const MARK_ALL_TIMEOUT_MS = 85e3;
     const MAX_SUMMARIES = 16;
     const MAX_ACTIVE_SUMMARIES = 3;
     const TEXT_BLOCK_TAGS = /* @__PURE__ */ new Set([
@@ -3047,7 +3063,7 @@
           "data-action": action,
           "data-pending": busy ? "true" : "false",
           "aria-label": label,
-          title: label,
+          title: held ? L.bulkHoldTooltip : label,
           "aria-pressed": pressed,
           disabled: busy || blocked,
           onClick: (event) => {
@@ -3852,6 +3868,7 @@
     function MarkAllReadControl({ state, actions }) {
       const pending = state.bulk?.status === "pending";
       const searching = Boolean(state.search || state.hasSearchDraft);
+      const title = searching ? L.markAllSearchOff : state.bulkHold ? L.bulkHoldTooltip : void 0;
       return jsx(Button, {
         type: "button",
         variant: "ghost",
@@ -3860,22 +3877,80 @@
         style: { height: "auto", minHeight: "1.75rem", whiteSpace: "normal" },
         loading: pending,
         disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
-        title: searching ? L.markAllSearchOff : void 0,
+        title,
         onClick: () => {
           const capture = actions.captureMarkAll();
           if (capture) void actions.markAllRead(capture);
         },
-        children: L.markAllRead
+        children: pending ? L.markingAllRead : L.markAllRead
       }, "mark-all");
     }
     const BULK_FAILURES = ["refused", "stale", "busy"];
+    const REDUNDANT_BULK_DETAILS = /* @__PURE__ */ new Set([
+      EN.bulkUnknown,
+      ZH.bulkUnknown,
+      "Miniflux may or may not have applied this change. Changes to these articles are paused for 10 minutes; refresh can show only an observation, not safe clearance."
+    ]);
+    const formatCountdown = (ms) => {
+      const totalSeconds = Math.ceil(Math.max(0, ms) / 1e3);
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      return minutes + ":" + (seconds < 10 ? "0" + seconds : String(seconds));
+    };
     function BulkNotice({ state, actions }) {
       const box = { color: T.muted, padding: "0.5rem 0.75rem", fontSize: "0.8125rem", borderBottom: "1px solid " + T.border, overflowWrap: "anywhere" };
+      const holdUntil = state.bulkHold && !state.bulkHold.pending && Number.isFinite(state.bulkHold.until) ? state.bulkHold.until : null;
+      const isPending = !state.bulkHold && state.bulk?.status === "pending";
+      const pendingStartRef = useRef(null);
+      const pendingStart = isPending ? Number.isFinite(state.bulk.startedAt) ? state.bulk.startedAt : pendingStartRef.current ??= Date.now() : pendingStartRef.current = null;
+      const [, setTick] = useState(0);
+      useEffect(() => {
+        if (!isPending && (holdUntil === null || Date.now() >= holdUntil)) return void 0;
+        const timer = setInterval(() => {
+          setTick((n) => n + 1);
+          if (!isPending && holdUntil !== null && Date.now() >= holdUntil) clearInterval(timer);
+        }, 1e3);
+        timer?.unref?.();
+        return () => clearInterval(timer);
+      }, [isPending, holdUntil]);
       if (state.bulkHold) {
-        return jsxs("div", { role: "status", "data-bulk-hold": "true", style: box, children: [
-          jsx("div", { children: state.bulkHold.pending ? L.bulkWaiting : L.bulkHold }, "hold"),
-          jsx("div", { children: state.bulkHold.label + ": " + state.bulkHold.detail }, "detail")
-        ] });
+        const countdown = holdUntil !== null ? formatCountdown(holdUntil - Date.now()) : null;
+        const rawDetail = typeof state.bulkHold.detail === "string" ? state.bulkHold.detail.trim() : "";
+        const extraDetail = state.bulkHold.pending ? rawDetail === EN.bulkInFlight || rawDetail === ZH.bulkInFlight ? "" : rawDetail : REDUNDANT_BULK_DETAILS.has(rawDetail) ? "" : rawDetail;
+        return jsxs("div", {
+          "data-bulk-hold": "true",
+          style: { ...box, display: "flex", flexDirection: "column", gap: "0.25rem" },
+          children: [
+            jsxs("div", {
+              style: row({ justifyContent: "space-between", flexWrap: "wrap", gap: "0.25rem 0.5rem" }),
+              children: [
+                jsx("span", { "data-bulk-scope": "true", style: { fontWeight: 500, color: T.text }, children: state.bulkHold.label }, "label"),
+                countdown !== null ? jsx("span", { "data-bulk-countdown": "true", style: { ...NO_SHRINK, fontVariantNumeric: "tabular-nums" }, children: L.bulkHoldRemaining(countdown) }, "countdown") : null
+              ]
+            }, "head"),
+            jsxs("div", {
+              role: "status",
+              style: { display: "flex", flexDirection: "column", gap: "0.25rem" },
+              children: [
+                jsx("div", { children: state.bulkHold.pending ? L.bulkWaiting : countdown !== null ? L.bulkHold : L.bulkHoldTimed }, "hold"),
+                extraDetail ? jsx("div", { "data-bulk-detail": "true", children: extraDetail }, "detail") : null
+              ]
+            }, "status")
+          ]
+        });
+      }
+      if (isPending) {
+        const elapsedSeconds = Math.max(0, Math.floor((Date.now() - pendingStart) / 1e3));
+        if (elapsedSeconds < 3) return null;
+        const label = state.bulk.label || L.allFeeds;
+        return jsxs("div", {
+          "data-bulk-pending": "true",
+          style: { ...box, ...row({ justifyContent: "space-between", gap: "0.5rem" }) },
+          children: [
+            jsx("span", { role: "status", style: { minWidth: 0 }, children: L.bulkPending(label) }, "text"),
+            jsx("span", { "data-bulk-elapsed": "true", style: { ...NO_SHRINK, fontVariantNumeric: "tabular-nums" }, children: L.bulkElapsed(elapsedSeconds) }, "elapsed")
+          ]
+        });
       }
       const bulk = state.bulk;
       if (!bulk || !BULK_FAILURES.includes(bulk.status)) return null;
@@ -4919,6 +4994,7 @@
     internals.summaryKeyForArticle = summaryKeyForArticle;
     internals.buildDiscussContext = buildDiscussContext;
     internals.MAX_SUMMARY_CHARS = MAX_SUMMARY_CHARS;
+    internals.MARK_ALL_TIMEOUT_MS = MARK_ALL_TIMEOUT_MS;
     internals.EXPOSURE_RATIO = EXPOSURE_RATIO;
     internals.ROW_HEIGHT = ROW_HEIGHT;
     internals.MAX_DOM_ROWS = MAX_DOM_ROWS;

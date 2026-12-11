@@ -324,6 +324,136 @@ test('uncertain bulk fences all entries and other bulk requests for ten minutes'
   await assert.rejects(f.service.markAllRead({ scope: 'feed', feed_id: 3 }), /Nothing was marked read/)
 })
 
+test('slow markAllRead upstream PUT taking over 15s succeeds without triggering quarantine', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const f = fixture()
+  let finishPut; let putSignal
+  f.setHandler((url, opts) => {
+    if (opts.method === 'PUT' && new URL(url).pathname.endsWith('/mark-all-as-read')) {
+      putSignal = opts.signal
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(opts.signal.reason || new Error('aborted'))
+        opts.signal.addEventListener('abort', onAbort, { once: true })
+        finishPut = () => { opts.signal.removeEventListener('abort', onAbort); resolve(f.normal(url, opts)) }
+      })
+    }
+    return f.normal(url, opts)
+  })
+  const pending = f.service.markAllRead({ scope: 'all' })
+  while (!finishPut) await flush()
+  f.advance(35_000)
+  t.mock.timers.tick(35_000)
+  await flush()
+  assert.equal(putSignal.aborted, false, 'bulk PUT must not abort at the default 15s cap')
+  finishPut()
+  const result = await pending
+  assert.equal(result.outcome, 'applied')
+  assert.equal(result.uncertain, false)
+  assert.equal(result.remaining_unread, 0)
+  assert.equal((await f.service.entry(90)).uncertain, false)
+  assert.equal((await f.service.setStatus({ entry_ids: [90], status: 'unread' })).outcome, 'applied')
+})
+
+test('markAllRead upstream PUT exceeding the 60s cap aborts and enters the 10-minute account quarantine', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const f = fixture()
+  let putSignal
+  f.setHandler((url, opts) => {
+    if (opts.method === 'PUT') {
+      putSignal = opts.signal
+      return new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => reject(opts.signal.reason || new Error('aborted')), { once: true })
+      })
+    }
+    return f.normal(url, opts)
+  })
+  const pending = f.service.markAllRead({ scope: 'all' })
+  while (!putSignal) await flush()
+  f.advance(59_999)
+  t.mock.timers.tick(59_999)
+  await flush()
+  assert.equal(putSignal.aborted, false, 'bulk PUT stays open up to 60s')
+  f.advance(1)
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(putSignal.aborted, true, 'bulk PUT aborts at 60s')
+  const result = await pending
+  assert.equal(result.sent, true)
+  assert.equal(result.uncertain, true)
+  assert.equal((await f.service.entry(90)).uncertain, true)
+  await assert.rejects(f.service.setStarred(90, { starred: true }), /Nothing was changed/)
+  await assert.rejects(f.service.markAllRead({ scope: 'feed', feed_id: 3 }), /Nothing was marked read/)
+  f.advance(600_001)
+  f.setHandler(f.normal)
+  assert.equal((await f.service.setStarred(90, { starred: true })).outcome, 'applied')
+})
+
+test('non-bulk upstream requests and markAllRead preflight still time out at 15s', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const f = fixture()
+  let activeSignal
+  const hang = (url, opts) => {
+    activeSignal = opts.signal
+    return new Promise((_, reject) => {
+      opts.signal.addEventListener('abort', () => reject(opts.signal.reason || new Error('aborted')), { once: true })
+    })
+  }
+
+  // Regular GET times out at 15s.
+  f.setHandler(hang)
+  const pendingGet = f.service.entries()
+  while (!activeSignal) await flush()
+  f.advance(14_999)
+  t.mock.timers.tick(14_999)
+  await flush()
+  assert.equal(activeSignal.aborted, false)
+  f.advance(1)
+  t.mock.timers.tick(1)
+  await assert.rejects(pendingGet, { status: 504 })
+
+  // Bulk preflight GET /v1/me still uses the 15s per-call timeout and refuses unsent.
+  activeSignal = null
+  const pendingPreflight = f.service.markAllRead({ scope: 'all' })
+  while (!activeSignal) await flush()
+  f.advance(14_999)
+  t.mock.timers.tick(14_999)
+  await flush()
+  assert.equal(activeSignal.aborted, false)
+  f.advance(1)
+  t.mock.timers.tick(1)
+  await assert.rejects(pendingPreflight, error => error.status === 504 && error.detail.startsWith('Nothing was marked read.') && !error.uncertain)
+
+  // Bulk preflight scopeUnread (GET /v1/entries) also stays at the 15s per-call timeout.
+  activeSignal = null
+  const pendingScopeUnread = f.service.markAllRead({ scope: 'feed', feed_id: 3 })
+  while (!activeSignal) await flush()
+  f.advance(14_999)
+  t.mock.timers.tick(14_999)
+  await flush()
+  assert.equal(activeSignal.aborted, false)
+  f.advance(1)
+  t.mock.timers.tick(1)
+  await assert.rejects(pendingScopeUnread, error => error.status === 504 && error.detail.startsWith('Nothing was marked read.') && !error.uncertain)
+
+  // Non-bulk PUT (/v1/entries) still uses the 15s per-call timeout.
+  activeSignal = null
+  f.setHandler((url, opts) => opts.method === 'PUT' ? hang(url, opts) : f.normal(url, opts))
+  const pendingStatus = f.service.setStatus({ entry_ids: [90], status: 'read' })
+  while (!activeSignal) await flush()
+  f.advance(14_999)
+  t.mock.timers.tick(14_999)
+  await flush()
+  assert.equal(activeSignal.aborted, false)
+  f.advance(1)
+  t.mock.timers.tick(1)
+  const statusResult = await pendingStatus
+  assert.equal(activeSignal.aborted, true)
+  assert.equal(statusResult.uncertain, true)
+})
+
 test('summary makes one fixed direct provider request with no Miniflux network request', async () => {
   const calls = []
   const service = summaryService({ summaryMode: 'deepseek-api' }, {

@@ -86,6 +86,11 @@ const L = {
   dismiss: 'Dismiss',
   backToList: 'Back to list',
   markAllRead: 'Mark all read',
+  markingAllRead: 'Marking…',
+  bulkPending: label => 'Marking ' + label + '…',
+  bulkElapsed: seconds => Math.max(0, Math.floor(Number(seconds) || 0)) + 's',
+  bulkHoldRemaining: remaining => String(remaining),
+  bulkHoldTooltip: 'Edits paused',
   bulkStale: 'Nothing was marked read. The collection, search or profile changed before sending.',
   bulkBlocked: 'Nothing was marked read. An earlier change has an uncertain outcome, so a bulk change cannot be sent safely.',
   bulkBusy: 'Nothing was marked read. Too many changes are waiting; try again in a moment.',
@@ -93,12 +98,11 @@ const L = {
   bulkLeft: 'Mark all read finished after the collection or profile changed here, so this view does not show its result.',
   bulkUnknown: 'The outcome of Mark all read is unknown: Miniflux may still apply it.',
   bulkUnverified: 'Miniflux accepted Mark all read, but the result could not be read back. The list was refreshed from Miniflux.',
-  bulkHold:
-    'Mark all read has an unknown outcome in Miniflux. Every further change in this account is paused for 10 minutes while Miniflux may still apply it; switching connection/profile, refreshing or reopening this page does not shorten that. Reading still works.',
-  bulkWaiting:
-    'An earlier Mark all read in this account is still waiting for Miniflux. Changes here stay paused until it settles; reading still works.',
+  bulkHold: 'Outcome unknown. Edits paused; reading still works.',
+  bulkHoldTimed: 'Outcome unknown. Edits paused 10m; reading still works.',
+  bulkWaiting: 'Still running. Edits paused; reading still works.',
   bulkInFlight: 'requested from an earlier view of this page; its outcome is not known yet.',
-  bulkHeld: 'Changes are paused: an earlier Mark all read has an unknown outcome.',
+  bulkHeld: 'Edits paused; reading still works.',
   readingTime: minutes => minutes + ' min read',
   saving: 'Saving to Miniflux…',
   articleList: 'Article list',
@@ -229,6 +233,11 @@ const ZH = Object.freeze({
   dismiss: '关闭',
   backToList: '返回列表',
   markAllRead: '全部标为已读',
+  markingAllRead: '正在标记…',
+  bulkPending: label => '正在标记“' + label + '”…',
+  bulkElapsed: seconds => Math.max(0, Math.floor(Number(seconds) || 0)) + ' 秒',
+  bulkHoldRemaining: remaining => '剩余 ' + remaining,
+  bulkHoldTooltip: '暂停更改中',
   bulkStale: '未标记任何文章。发送前所选的集合、搜索内容或配置文件已经变化。',
   bulkBlocked: '未标记任何文章。之前的一项更改结果不确定，无法安全地发送批量更改。',
   bulkBusy: '未标记任何文章。等待中的更改太多，请稍后再试。',
@@ -236,11 +245,11 @@ const ZH = Object.freeze({
   bulkLeft: '“全部标为已读”完成时，这里的集合或配置文件已经变化，所以这个视图不显示它的结果。',
   bulkUnknown: '“全部标为已读”的结果未知：Miniflux 仍可能执行它。',
   bulkUnverified: 'Miniflux 已接受“全部标为已读”，但无法读回结果。列表已从 Miniflux 重新加载。',
-  bulkHold:
-    '“全部标为已读”在 Miniflux 中的结果未知。在 Miniflux 仍可能执行它期间，这个账户的所有后续更改暂停 10 分钟；切换连接或配置文件、刷新或重新打开此页面都不会缩短。阅读不受影响。',
-  bulkWaiting: '这个账户之前的一次“全部标为已读”仍在等待 Miniflux。它完成之前，这里的更改保持暂停；阅读不受影响。',
+  bulkHold: '结果未知，暂停更改，阅读不受影响。',
+  bulkHoldTimed: '结果未知，暂停更改 10 分钟，阅读不受影响。',
+  bulkWaiting: '正在处理中，暂停更改，阅读不受影响。',
   bulkInFlight: '由此页面之前的视图发起，结果尚未知晓。',
-  bulkHeld: '更改已暂停：之前的一次“全部标为已读”结果未知。',
+  bulkHeld: '暂停更改中，阅读不受影响。',
   readingTime: minutes => '约 ' + minutes + ' 分钟读完',
   saving: '正在保存到 Miniflux…',
   articleList: '文章列表',
@@ -490,6 +499,7 @@ const markAllNotSent = error => notAppliedDetail(error, MARK_ALL_NOT_APPLIED)
 
 /** What an unknown bulk failure shows: never words that claim nothing was sent. */
 const markAllUnknownText = error => {
+  if (error?.name === 'AbortError') return L.bulkUnknown
   const text = errorText(error, L.bulkUnknown)
   return text.startsWith(MARK_ALL_NOT_APPLIED) ? L.bulkUnknown : text
 }
@@ -695,7 +705,9 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   const holdView = () => {
     const entry = heldEntry()
     if (!entry) return null
-    return entry.state === 'unknown' ? { label: entry.label, detail: entry.detail } : { label: entry.label, detail: L.bulkInFlight, pending: true }
+    return entry.state === 'unknown'
+      ? { label: entry.label, detail: entry.detail, until: entry.until }
+      : { label: entry.label, detail: L.bulkInFlight, pending: true }
   }
   // Overflow evidence: holds that could not be recorded individually pause every write in this
   // scope until UNCERTAINTY_HOLD_MS after the last overflow.
@@ -1228,7 +1240,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     if (disposed) return
     const next = holdView()
     const prev = state.bulkHold
-    if (prev === next || (prev && next && prev.label === next.label && prev.detail === next.detail && prev.pending === next.pending)) return
+    if (prev === next || (prev && next && prev.label === next.label && prev.detail === next.detail && prev.pending === next.pending && prev.until === next.until)) return
     if (next) resetEvidence(listVisible)
     patch({ bulkHold: next })
   }
@@ -1290,7 +1302,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     // UI ownership only: whether THIS view may show the answer. The remote outcome is recorded
     // through `token` on the originating account even when this is false.
     const owned = () => !disposed && generation === scopeGeneration
-    patch({ bulk: { status: 'pending', label: capture.label } })
+    patch({ bulk: { status: 'pending', label: capture.label, startedAt: now() } })
     run.promise = writeChain
       .then(async () => {
         const refusal = bulkRefusal(capture)
@@ -1300,7 +1312,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         }
         let body
         try {
-          body = await rest('/entries/mark-all-read', { method: 'PUT', body: { ...capture.body } })
+          body = await rest('/entries/mark-all-read', { method: 'PUT', body: { ...capture.body }, timeoutMs: MARK_ALL_TIMEOUT_MS })
         } catch (error) {
           const detail = markAllNotSent(error)
           if (!detail) return holdBulk(token, markAllUnknownText(error))
@@ -1834,8 +1846,9 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       const queryGeneration = clickQueryGeneration
       const scopeAtClick = scopeGeneration
       const clickedAtSeq = writeSeq
+      const held = accountHeld()
       const uncertain = entry?.uncertain === true || unconfirmedWrites.has(id) || overrides.get(id)?.uncertain
-      const shouldRead = entry?.status === 'unread' && !uncertain && !state.pending[id]?.read
+      const shouldRead = !held && entry?.status === 'unread' && !uncertain && !state.pending[id]?.read
       let intent
       let intentRefused = false
       if (shouldRead) {
@@ -1848,6 +1861,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       if (scopeAtClick !== scopeGeneration || queryGeneration !== clickQueryGeneration || !liveScopeMatches()) {
         return body.then(() => ({ status: 'stale' }))
       }
+      if (held) return body.then(() => ({ status: 'uncertain' }))
       if (uncertain) {
         patch({ writeErrors: withErrors([id], L.writeUncertain) })
         return body.then(() => ({ status: 'uncertain' }))
@@ -2643,6 +2657,8 @@ const MAX_SUMMARY_PROMPT_CHARS = 12000
 
 /** Client deadline for POST /summary: above the backend's own 60s total bound. */
 const SUMMARY_TIMEOUT_MS = 70000
+/** Client deadline for PUT /entries/mark-all-read: above the backend's 75s total bound. */
+const MARK_ALL_TIMEOUT_MS = 85000
 
 /** Summaries kept (per article, per scope) and generated at once. */
 const MAX_SUMMARIES = 16
@@ -3280,7 +3296,7 @@ function EntryActions({ entry, pending, actions, held = false }) {
         'data-action': action,
         'data-pending': busy ? 'true' : 'false',
         'aria-label': label,
-        title: label,
+        title: held ? L.bulkHoldTooltip : label,
         'aria-pressed': pressed,
         disabled: busy || blocked,
         onClick: event => {
@@ -4105,6 +4121,7 @@ function MoreMenu({ state, actions }) {
 function MarkAllReadControl({ state, actions }) {
   const pending = state.bulk?.status === 'pending'
   const searching = Boolean(state.search || state.hasSearchDraft)
+  const title = searching ? L.markAllSearchOff : state.bulkHold ? L.bulkHoldTooltip : undefined
   return jsx(Button, {
     type: 'button',
     variant: 'ghost',
@@ -4113,25 +4130,90 @@ function MarkAllReadControl({ state, actions }) {
     style: { height: 'auto', minHeight: '1.75rem', whiteSpace: 'normal' },
     loading: pending,
     disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
-    title: searching ? L.markAllSearchOff : undefined,
+    title,
     onClick: () => {
       const capture = actions.captureMarkAll()
       if (capture) void actions.markAllRead(capture)
     },
-    children: L.markAllRead
+    children: pending ? L.markingAllRead : L.markAllRead
   }, 'mark-all')
 }
 
-/** The account hold an unknown bulk outcome leaves, else why the latest bulk was not sent.
+/** The account hold an unknown bulk outcome leaves, else pending wait or why the latest bulk was not sent.
  *  A bulk that went through says nothing: the refreshed list shows it. */
 const BULK_FAILURES = ['refused', 'stale', 'busy']
+const REDUNDANT_BULK_DETAILS = new Set([
+  EN.bulkUnknown,
+  ZH.bulkUnknown,
+  'Miniflux may or may not have applied this change. Changes to these articles are paused for 10 minutes; refresh can show only an observation, not safe clearance.'
+])
+const formatCountdown = ms => {
+  const totalSeconds = Math.ceil(Math.max(0, ms) / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes + ':' + (seconds < 10 ? '0' + seconds : String(seconds))
+}
 function BulkNotice({ state, actions }) {
   const box = { color: T.muted, padding: '0.5rem 0.75rem', fontSize: '0.8125rem', borderBottom: '1px solid ' + T.border, overflowWrap: 'anywhere' }
+  const holdUntil = state.bulkHold && !state.bulkHold.pending && Number.isFinite(state.bulkHold.until) ? state.bulkHold.until : null
+  const isPending = !state.bulkHold && state.bulk?.status === 'pending'
+  const pendingStartRef = useRef(null)
+  const pendingStart = isPending
+    ? (Number.isFinite(state.bulk.startedAt) ? state.bulk.startedAt : (pendingStartRef.current ??= Date.now()))
+    : (pendingStartRef.current = null)
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!isPending && (holdUntil === null || Date.now() >= holdUntil)) return undefined
+    const timer = setInterval(() => {
+      setTick(n => n + 1)
+      if (!isPending && holdUntil !== null && Date.now() >= holdUntil) clearInterval(timer)
+    }, 1000)
+    timer?.unref?.()
+    return () => clearInterval(timer)
+  }, [isPending, holdUntil])
+
   if (state.bulkHold) {
-    return jsxs('div', { role: 'status', 'data-bulk-hold': 'true', style: box, children: [
-      jsx('div', { children: state.bulkHold.pending ? L.bulkWaiting : L.bulkHold }, 'hold'),
-      jsx('div', { children: state.bulkHold.label + ': ' + state.bulkHold.detail }, 'detail')
-    ] })
+    const countdown = holdUntil !== null ? formatCountdown(holdUntil - Date.now()) : null
+    const rawDetail = typeof state.bulkHold.detail === 'string' ? state.bulkHold.detail.trim() : ''
+    const extraDetail = state.bulkHold.pending
+      ? (rawDetail === EN.bulkInFlight || rawDetail === ZH.bulkInFlight ? '' : rawDetail)
+      : (REDUNDANT_BULK_DETAILS.has(rawDetail) ? '' : rawDetail)
+    return jsxs('div', {
+      'data-bulk-hold': 'true',
+      style: { ...box, display: 'flex', flexDirection: 'column', gap: '0.25rem' },
+      children: [
+        jsxs('div', {
+          style: row({ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.25rem 0.5rem' }),
+          children: [
+            jsx('span', { 'data-bulk-scope': 'true', style: { fontWeight: 500, color: T.text }, children: state.bulkHold.label }, 'label'),
+            countdown !== null
+              ? jsx('span', { 'data-bulk-countdown': 'true', style: { ...NO_SHRINK, fontVariantNumeric: 'tabular-nums' }, children: L.bulkHoldRemaining(countdown) }, 'countdown')
+              : null
+          ]
+        }, 'head'),
+        jsxs('div', {
+          role: 'status',
+          style: { display: 'flex', flexDirection: 'column', gap: '0.25rem' },
+          children: [
+            jsx('div', { children: state.bulkHold.pending ? L.bulkWaiting : countdown !== null ? L.bulkHold : L.bulkHoldTimed }, 'hold'),
+            extraDetail ? jsx('div', { 'data-bulk-detail': 'true', children: extraDetail }, 'detail') : null
+          ]
+        }, 'status')
+      ]
+    })
+  }
+  if (isPending) {
+    const elapsedSeconds = Math.max(0, Math.floor((Date.now() - pendingStart) / 1000))
+    if (elapsedSeconds < 3) return null
+    const label = state.bulk.label || L.allFeeds
+    return jsxs('div', {
+      'data-bulk-pending': 'true',
+      style: { ...box, ...row({ justifyContent: 'space-between', gap: '0.5rem' }) },
+      children: [
+        jsx('span', { role: 'status', style: { minWidth: 0 }, children: L.bulkPending(label) }, 'text'),
+        jsx('span', { 'data-bulk-elapsed': 'true', style: { ...NO_SHRINK, fontVariantNumeric: 'tabular-nums' }, children: L.bulkElapsed(elapsedSeconds) }, 'elapsed')
+      ]
+    })
   }
   const bulk = state.bulk
   if (!bulk || !BULK_FAILURES.includes(bulk.status)) return null
@@ -5171,6 +5253,7 @@ internals.createHandoffController = createHandoffController
 internals.summaryKeyForArticle = summaryKeyForArticle
 internals.buildDiscussContext = buildDiscussContext
 internals.MAX_SUMMARY_CHARS = MAX_SUMMARY_CHARS
+internals.MARK_ALL_TIMEOUT_MS = MARK_ALL_TIMEOUT_MS
 internals.EXPOSURE_RATIO = EXPOSURE_RATIO
 internals.ROW_HEIGHT = ROW_HEIGHT
 internals.MAX_DOM_ROWS = MAX_DOM_ROWS
