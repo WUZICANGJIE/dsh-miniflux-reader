@@ -1,5 +1,7 @@
 # Project instructions
 
+`src/client/list-motion.js` and `test/fixtures/list-motion.mjs` are the source for both reader ports. Keep the geometry module free of DOM, React, timers and network calls. Change behavior and its replay here, not in downstream copies. Keep host input handling, rendering and write authorization separate.
+
 ## Versioning and npm releases
 
 - Whenever a releasable change (fix, perf improvement, or feature) is prepared for or merged to `main`, bump `version` in both `package.json` and `package-lock.json` (`npm version X.Y.Z --no-git-tag-version`) so `main` does not stay ahead of npm on an old version.

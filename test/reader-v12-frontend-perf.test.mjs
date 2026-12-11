@@ -1,5 +1,5 @@
 import React from 'react'
-import { primitives, createPageFixture } from './fixtures/reader.mjs'
+import { importReader, primitives, createPageFixture } from './fixtures/reader.mjs'
 /** v12 — frontend-only performance regressions on the mounted, full ReaderPage.
  * Synthetic SDK + REST only. The production source is instrumented (as in v3-article-memo) so the
  * counters measure the real parser / ReaderView, not a reimplementation. */
@@ -31,7 +31,7 @@ async function load() {
   const instrumented = source
     .replace(parse, match => match + '\n  globalThis.__V12__.parse += 1')
     .replace(view, match => match + '\n  globalThis.__V12__.view += 1')
-  const { createReader } = await import('data:text/javascript;base64,' + Buffer.from(instrumented.replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))).toString('base64'));
+  const { createReader } = await importReader(instrumented)
   return createPageFixture(createReader(React, primitives))
 }
 

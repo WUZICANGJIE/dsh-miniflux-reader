@@ -71,6 +71,52 @@
     return { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator };
   }
 
+  // src/client/list-motion.js
+  var ROW_HEIGHT = 88;
+  var ROW_OVERSCAN = 4;
+  var MAX_DOM_ROWS = 64;
+  var EXPOSURE_RATIO = 0.6;
+  function windowRowCount(height) {
+    return Math.min(MAX_DOM_ROWS, Math.ceil(height / ROW_HEIGHT) + 2 * ROW_OVERSCAN);
+  }
+  function rowWindowAnchor(top, height, base, length, anchor, delta) {
+    const first = Math.floor(top / ROW_HEIGHT);
+    const visible = Math.ceil((top + height) / ROW_HEIGHT) - first;
+    const count = windowRowCount(height);
+    const spare = Math.max(0, count - visible);
+    const edge = Math.min(2, Math.floor(spare / 2));
+    const last = Math.max(base, base + length - count);
+    const clamp = (index) => Math.min(last, Math.max(base, index));
+    const current = clamp(anchor);
+    if ((current === base || first >= current + edge) && (current === last || first + visible + edge <= current + count)) return current;
+    const behind = delta > 0 ? edge : delta < 0 ? spare - edge : Math.floor(spare / 2);
+    return clamp(first - behind);
+  }
+  function crossedRowIds(entries, base, before, after) {
+    const start = Math.max(0, Math.floor(before / ROW_HEIGHT) - base);
+    const end = Math.min(entries.length, Math.floor(after / ROW_HEIGHT) - base);
+    const ids = [];
+    for (let i = start; i < end; i++) ids.push(entries[i].id);
+    return ids;
+  }
+  function exposureClip(rect, width, height) {
+    return {
+      top: Math.max(0, rect.top),
+      left: Math.max(0, rect.left),
+      bottom: Number.isFinite(height) ? Math.min(height, rect.bottom) : rect.bottom,
+      right: Number.isFinite(width) ? Math.min(width, rect.right) : rect.right
+    };
+  }
+  function rowIsExposed(card, clip) {
+    const height = Math.max(0, Math.min(card.bottom, clip.bottom) - Math.max(card.top, clip.top));
+    const width = Math.max(0, Math.min(card.right, clip.right) - Math.max(card.left, clip.left));
+    return card.height > 0 && card.width > 0 && height * width / (card.height * card.width) >= EXPOSURE_RATIO;
+  }
+  function scrollbarExplains(pointer, net, range, height) {
+    const ratio = Math.max(0, range - height) / Math.max(24, height / 2);
+    return pointer > 0 && net > 0 && net <= pointer * ratio + ROW_HEIGHT;
+  }
+
   // src/client/reader.js
   function createReader(React, P) {
     const { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
@@ -549,12 +595,8 @@
     }
     const AUTO_READ_MODES = ["off", "scroll", "page-turn"];
     const DEFAULT_AUTO_READ = "scroll";
-    const EXPOSURE_RATIO = 0.6;
     const MAX_INTENT_ENTRIES = 512;
     const MAX_RETAINED_ENTRIES = 500;
-    const ROW_HEIGHT = 88;
-    const ROW_OVERSCAN = 4;
-    const MAX_DOM_ROWS = 64;
     const MAX_AUTO_CANDIDATES = 100;
     const AUTO_READ_DELAY = 150;
     const AUTO_RETRY_DELAY = 1500;
@@ -3298,19 +3340,6 @@
       }, "back");
     }
     const SCROLL_IDLE_MS = 120;
-    const computeWindowAnchor = (first, visible, count, base, length, prevAnchor, prevFirst) => {
-      const maxAnchor = Math.max(base, base + length - count);
-      if (count <= visible) return Math.min(maxAnchor, Math.max(base, first - ROW_OVERSCAN));
-      const overscan = count - visible;
-      const edge = Math.min(2, Math.floor(overscan / 2));
-      if (prevAnchor !== null) {
-        const needUp = first - edge < prevAnchor && prevAnchor > base;
-        const needDown = first + visible + edge > prevAnchor + count && prevAnchor + count < base + length;
-        if (!needUp && !needDown) return Math.min(maxAnchor, Math.max(base, prevAnchor));
-      }
-      const lead = prevFirst !== null && first > prevFirst ? edge : prevFirst !== null && first < prevFirst ? overscan - edge : ROW_OVERSCAN;
-      return Math.min(maxAnchor, Math.max(base, first - lead));
-    };
     const ExposedRows = memo(function ExposedRows2({
       entries,
       selectedId,
@@ -3384,7 +3413,6 @@
         if (!root) return void 0;
         let frame = null;
         let previous = null;
-        let lastFirst = null;
         let lastOffTop = null;
         let cachedHeight = 0;
         let epoch = 0;
@@ -3468,20 +3496,15 @@
         });
         const expose = (rect) => {
           if (latest.current.state.autoRead === "off") return;
-          const clipTop = Math.max(0, rect.top);
-          const clipBottom = Math.min(rect.bottom, Number.isFinite(window.innerHeight) ? window.innerHeight : rect.bottom);
-          const clipLeft = Math.max(0, rect.left);
-          const clipRight = Math.min(rect.right, Number.isFinite(window.innerWidth) ? window.innerWidth : rect.right);
+          const clip = exposureClip(rect, window.innerWidth, window.innerHeight);
           const { noteExposed, isExposed } = latest.current.actions;
           for (const element of root.children) {
             const rawId = element.getAttribute("data-entry-row");
             if (rawId === null) continue;
             if (isExposed?.(rawId)) continue;
             const card = element.getBoundingClientRect();
-            if (card.top >= clipBottom) break;
-            const shown = Math.max(0, Math.min(card.bottom, clipBottom) - Math.max(card.top, clipTop));
-            const shownWidth = Math.max(0, Math.min(card.right, clipRight) - Math.max(card.left, clipLeft));
-            if (card.height > 0 && card.width > 0 && shown * shownWidth / (card.height * card.width) >= EXPOSURE_RATIO) noteExposed?.(rawId);
+            if (card.top >= clip.bottom) break;
+            if (rowIsExposed(card, clip)) noteExposed?.(rawId);
           }
         };
         const allowance = (signature, mode) => {
@@ -3496,24 +3519,18 @@
             grant = null;
           }
         };
-        const updateWindowAndPrefetch = (s, a, top, height) => {
+        const updateWindowAndPrefetch = (s, a, top, height, delta) => {
           const base2 = s.baseIndex || 0;
-          const first = Math.floor(top / ROW_HEIGHT);
-          a.setListViewport?.(first, top);
-          const visible = Math.ceil(height / ROW_HEIGHT);
-          const count2 = Math.min(MAX_DOM_ROWS, visible + ROW_OVERSCAN * 2);
+          a.setListViewport?.(Math.floor(top / ROW_HEIGHT), top);
           const prev = rangeRef.current;
-          const prevCount = Math.min(MAX_DOM_ROWS, Math.ceil(prev.height / ROW_HEIGHT) + ROW_OVERSCAN * 2);
-          const anchor = computeWindowAnchor(first, visible, count2, base2, s.entries.length, prevCount === count2 ? prev.anchor : null, lastFirst);
-          lastFirst = first;
-          if (prev.anchor !== anchor || prevCount !== count2) {
+          const anchor = rowWindowAnchor(top, height, base2, s.entries.length, prev.anchor, delta);
+          if (prev.anchor !== anchor || windowRowCount(prev.height) !== windowRowCount(height)) {
             rangeRef.current = { anchor, height };
             setWindowRange(rangeRef.current);
           }
           const end2 = (base2 + s.entries.length) * ROW_HEIGHT;
           const prefetchMargin = top > 0 ? Math.max(ROW_HEIGHT * 8, height) : ROW_HEIGHT * 3;
           if (top + height >= end2 - prefetchMargin && !s.loadingMore && !s.exhausted && !s.loadMoreError) void a.loadMore?.();
-          return first;
         };
         const sample = (knownRect) => {
           if (frame !== null) window.cancelAnimationFrame(frame);
@@ -3525,9 +3542,10 @@
               cachedHeight = Number(root.clientHeight) > 0 ? Number(root.clientHeight) : Number(root.getBoundingClientRect().height) || 0;
             }
             if (cachedHeight <= 0) return null;
-            if (lastOffTop !== null && top !== lastOffTop) markScrolling();
+            const delta2 = lastOffTop === null ? 0 : top - lastOffTop;
+            if (delta2 !== 0) markScrolling();
             lastOffTop = top;
-            updateWindowAndPrefetch(s, a, top, cachedHeight);
+            updateWindowAndPrefetch(s, a, top, cachedHeight, delta2);
             return null;
           }
           revokeCancelledTouch();
@@ -3543,14 +3561,9 @@
             a.resetScrollEvidence?.(true);
           }
           const delta = previous ? top - previous.top : 0;
-          const base2 = s.baseIndex || 0;
-          const first = Math.floor(top / ROW_HEIGHT);
           if (delta !== 0) markScrolling();
           if (delta > 0) {
-            const start2 = Math.max(0, Math.floor(previous.top / ROW_HEIGHT) - base2);
-            const end2 = Math.min(s.entries.length, first - base2);
-            const crossed = [];
-            for (let i = start2; i < end2; i++) crossed.push(s.entries[i].id);
+            const crossed = crossedRowIds(s.entries, s.baseIndex || 0, previous.top, top);
             if (bar && bar.signature === signature) {
               for (const id of crossed) if (bar.crossed.size < MAX_AUTO_CANDIDATES) bar.crossed.add(id);
             } else {
@@ -3581,7 +3594,7 @@
             schedule();
           } else if (grant?.moved && ++grant.still >= 2) grant = null;
           else if (grant?.moved) schedule();
-          updateWindowAndPrefetch(s, a, top, rect.height);
+          updateWindowAndPrefetch(s, a, top, rect.height, delta);
           return rect;
         };
         const schedule = () => {
@@ -3714,8 +3727,7 @@
           const range = Number.isFinite(root.scrollHeight) ? root.scrollHeight : ((s.baseIndex || 0) + s.entries.length) * ROW_HEIGHT;
           const net = previous.top - token.top;
           const pointer = event.clientY - token.y;
-          const ratio = Math.max(0, range - height) / Math.max(24, height / 2);
-          if (pointer > 0 && net > 0 && net <= pointer * ratio + ROW_HEIGHT) {
+          if (scrollbarExplains(pointer, net, range, height)) {
             activeVerifiedRect = rect;
             try {
               latest.current.actions.noteScrollCrossings?.([...token.crossed], s.queryGeneration);
@@ -3799,7 +3811,7 @@
         if (autoRead !== "off") sampleRef.current?.();
       }, [windowRange, autoRead]);
       const base = baseIndex || 0;
-      const count = Math.min(MAX_DOM_ROWS, Math.ceil(windowRange.height / ROW_HEIGHT) + ROW_OVERSCAN * 2);
+      const count = windowRowCount(windowRange.height);
       const start = Math.min(entries.length, Math.max(0, windowRange.anchor - base));
       const end = Math.min(entries.length, start + count);
       const onOpen = actions.openClickedEntry || actions.openEntry;

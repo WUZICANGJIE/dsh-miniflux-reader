@@ -7,6 +7,7 @@ import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
 import { mount, settle } from './fixtures/mount.mjs'
 import { createReaderStore, internals } from './fixtures/reader.mjs'
 import { createNativeScroll } from './fixtures/native-scroll.mjs'
+import { listMotionContract } from './fixtures/list-motion.mjs'
 
 // Stage A: native-scrollbar automatic read, and wheel input left entirely to the browser.
 // FAKE DOM: geometry, scroll offsets and frames are controlled by this file. Nothing here
@@ -66,9 +67,17 @@ async function setup({ reduced = false } = {}) {
   await store.init()
   const actions = internals.createReaderActions({ store })
   function Live() { const state = useSyncExternalStore(store.subscribe, store.getState, store.getState); return jsx(internals.ReaderView, { state, actions }) }
-  ui = await mount(jsx(Profiler, { id: 'reader', onRender: (id, phase) => { commits++; phases.push(phase + '@' + Math.round(root?.scrollTop || 0)) }, children: jsx(Live, {}) }))
-  root = ui.$('[data-list-scroller]'); await ticks(2)
+  const remount = async () => {
+    if (ui) await ui.unmount()
+    ui = await mount(jsx(Profiler, { id: 'reader', onRender: (id, phase) => { commits++; phases.push(phase + '@' + Math.round(root?.scrollTop || 0)) }, children: jsx(Live, {}) }))
+    root = ui.$('[data-list-scroller]'); await ticks(2)
+    return root
+  }
+  await remount()
+  return { root, store, native: native(), ticks, delay, program, remount,
+    writes: () => io.records.filter(x => x.method === 'PUT').map(x => x.body) }
 }
+listMotionContract(setup)
 afterEach(async () => { if (ui) await ui.unmount(); store?.dispose(); ui = null; root = null; frames.clear(); delete window.matchMedia })
 
 // ---------------------------------------------------------------- wheel

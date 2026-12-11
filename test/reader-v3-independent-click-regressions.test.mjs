@@ -1,5 +1,5 @@
 import React from 'react'
-import { primitives, createPageFixture } from './fixtures/reader.mjs'
+import { importReader, primitives, createPageFixture } from './fixtures/reader.mjs'
 import assert from 'node:assert/strict'
 import { test, afterEach } from 'node:test'
 import { readFile } from 'node:fs/promises'
@@ -107,7 +107,7 @@ test('actual React image failure has no new origin fallback, no CORS/credential 
 test('actual React hook lifecycle empty/loading/error/article and memo unchanged body/base',async()=>{
   const source=await readFile(new URL('../src/client/reader.js', import.meta.url),'utf8');globalThis.__INDEPENDENT_PARSE_COUNT__=0;
   const instrumented=source.replace('function parseArticleHtml(html, sourceUrl) {','function parseArticleHtml(html, sourceUrl) { globalThis.__INDEPENDENT_PARSE_COUNT__++;');
-  const { createReader }=await import('data:text/javascript;base64,'+Buffer.from(instrumented.replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))).toString('base64'));
+  const { createReader } = await importReader(instrumented)
  const {internals:actual}=createReader(React,primitives);
   const {s}=await setup();let state=s.getState();const actions=actual.createReaderActions({store:s});const render=()=>jsx(actual.ReaderView,{state,actions});mounted=await mount(render());
   state={...state,selectedId:100,articleStatus:'loading'};await settle(()=>mounted.root.render(render()));

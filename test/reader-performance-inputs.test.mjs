@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import React from 'react'
 import { createReader } from '../src/client/reader.js'
-import { primitives } from './fixtures/reader.mjs'
+import { importReader, primitives } from './fixtures/reader.mjs'
 import { createLibrary } from './fixtures/library.mjs'
 import { article } from './fixtures/data.mjs'
 import { mount, settle } from './fixtures/mount.mjs'
@@ -12,8 +12,7 @@ async function instrumented() {
   globalThis.__SUMMARY_PARSE_COUNT__ = 0
   const source = (await readFile(new URL('../src/client/reader.js', import.meta.url), 'utf8'))
     .replace('function parseArticleHtml(html, sourceUrl) {', 'function parseArticleHtml(html, sourceUrl) { globalThis.__SUMMARY_PARSE_COUNT__++;')
-    .replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))
-  const { createReader } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+  const { createReader } = await importReader(source)
   return createReader(React, primitives).internals
 }
 

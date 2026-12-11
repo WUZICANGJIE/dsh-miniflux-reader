@@ -7,7 +7,7 @@ import { createMinifluxService, parseRequestJSON, safeLink } from '../src/server
 import { createReader } from '../src/client/reader.js'
 import { createAdapter } from '../src/client/adapter.js'
 import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
-import { primitives } from './fixtures/reader.mjs'
+import { importReader, primitives } from './fixtures/reader.mjs'
 import { mount, settle } from './fixtures/mount.mjs'
 import { createLibrary, writeCalls } from './fixtures/library.mjs'
 
@@ -326,8 +326,7 @@ test('ReaderView region memoization isolates ArticleRegion, ListRegion, and Side
     .replace(/(function ListRegion\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.list++;')
     .replace(/(function SidebarRegion\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.sidebar++;')
     .replace(/(function CategoryBlock\([^)]*\)\s*\{)/, '$1 globalThis.__PERF_REG__.category++;')
-    .replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))
-  const { createReader: loadInst } = await import('data:text/javascript;base64,' + Buffer.from(instrumented).toString('base64'))
+  const { createReader: loadInst } = await importReader(instrumented)
   const I = loadInst(React, primitives).internals
   I.applyLocale('en')
 
@@ -562,8 +561,7 @@ test('virtual window hysteresis, absolute row geometry, batched store emits, and
   t.after(() => { delete globalThis.__SCROLL_PERF__ })
   const instrumented = source
     .replace(/(const ExposedRows = memo\(function ExposedRows\([\s\S]*?\)\s*\{)/, '$1 globalThis.__SCROLL_PERF__.exposedRows++;')
-    .replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))
-  const { createReader: loadInst } = await import('data:text/javascript;base64,' + Buffer.from(instrumented).toString('base64'))
+  const { createReader: loadInst } = await importReader(instrumented)
   const I = loadInst(React, primitives).internals
 
   // Check CSS compositing, containment, and scroll-hover suppression rules exist and stay scoped.

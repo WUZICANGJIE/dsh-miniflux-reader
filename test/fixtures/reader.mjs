@@ -1,6 +1,14 @@
 /** Pure-reader tests use real React plus lightweight host control fixtures. Live DSH is tested separately. */
 import React from 'react'
 import { createReader } from '../../src/client/reader.js'
+
+// A data URL has no relative base. Resolve the instrumented reader's sibling modules here.
+export function importReader(source) {
+  const reader = new URL('../../src/client/reader.js', import.meta.url)
+  const resolved = source.replace(/from ['"](\.\/[^'"]+)['"]/g, (_, path) => 'from ' + JSON.stringify(new URL(path, reader).href))
+  return import('data:text/javascript;base64,' + Buffer.from(resolved).toString('base64'))
+}
+
 const h = React.createElement
 export const primitives = {
   Button: ({ variant, size, icon, children, ...props }) => h('button', props, icon, children),

@@ -4,7 +4,7 @@ import { test, afterEach } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { mount, settle } from './fixtures/mount.mjs'
 import React from 'react'
-import { primitives } from './fixtures/reader.mjs'
+import { importReader, primitives } from './fixtures/reader.mjs'
 import { jsx } from 'react/jsx-runtime'
 import { createLibrary } from './fixtures/library.mjs'
 
@@ -21,7 +21,7 @@ test('actual React ArticleRegion memoizes unchanged body and base through list a
     .replace(renderSignature, match => match + '\n  if (options.openExternal) globalThis.__V3_RENDER_CALLS__ += 1')
   globalThis.__V3_PARSE_CALLS__ = 0
   globalThis.__V3_RENDER_CALLS__ = 0
-  const { createReader } = await import('data:text/javascript;base64,' + Buffer.from(instrumented.replace("'./ui.js'", JSON.stringify(new URL('../src/client/ui.js', import.meta.url).href))).toString('base64'))
+  const { createReader } = await importReader(instrumented)
   const { internals } = createReader(React, primitives)
   const library = createLibrary({ count: 3, newest: 100 })
   const store = internals.createReaderStore({ rest: library.rest, scope: { profile: 'default' }, autoRead: 'off' })
