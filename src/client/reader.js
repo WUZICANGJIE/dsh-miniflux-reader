@@ -3869,12 +3869,17 @@ const ExposedRows = memo(function ExposedRows({
       return rect
     }
     const stop = () => { before(); grant = null; schedule() }
-    const creditGrant = (rect, event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
+    const allow = (event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
+      const baseline = previous !== null
+      const at = epoch
+      const rect = seen()
+      // The first input after a reset (or one whose flush found a changed layout) only
+      // re-establishes the baseline; it explains nothing.
+      if (!rect || !baseline || at !== epoch) return
       const s = latest.current.state
       const signature = signatureOf(rect, s)
       if (allowance(signature, s.autoRead) === null) grant = { settled: 0, pending: [], until: 0, moved: false, still: 0, signature, epoch, autoRead: s.autoRead }
-      if (event.cancelable === false) grant.settled += amount
-      else grant.pending.push({ event, amount })
+      grant.pending.push({ event, amount })
       // New input explains motion still to come: the rest that ends it is measured from here.
       grant.moved = false
       grant.still = 0
@@ -3884,35 +3889,6 @@ const ExposedRows = memo(function ExposedRows({
       // A fling decelerates: no single frame of it may outrun the finger that started it.
       grant.maxStep = maxStep
       grant.until = Math.max(grant.until, now() + ms)
-    }
-    const allow = (event, amount, opts = {}) => {
-      const baseline = previous !== null
-      const at = epoch
-      // Passive (uncancelable) wheel/touch events in Chromium may arrive after the compositor
-      // has already applied their scroll delta to root.scrollTop. Credit this trusted input
-      // before judging that bounded delta so compositor-thread scrolling works without blocking.
-      if (event.cancelable === false && baseline && amount > 0) {
-        const top = Math.max(0, Number(root.scrollTop) || 0)
-        if (top > previous.top) {
-          const rect = visibleRect()
-          const s = latest.current.state
-          if (!rect || previous.signature !== signatureOf(rect, s)) {
-            sample()
-            return
-          }
-          const hadActive = allowance(previous.signature, s.autoRead) !== null && grant.moved
-          creditGrant(rect, event, amount, opts)
-          sampleDidExpose = false
-          const afterRect = sample(rect)
-          if (afterRect && hadActive && !sampleDidExpose) expose(afterRect)
-          return
-        }
-      }
-      const rect = seen()
-      // The first input after a reset (or one whose flush found a changed layout) only
-      // re-establishes the baseline; it explains nothing.
-      if (!rect || !baseline || at !== epoch) return
-      creditGrant(rect, event, amount, opts)
     }
     const modified = event => event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
     const wheel = event => {
@@ -4012,14 +3988,16 @@ const ExposedRows = memo(function ExposedRows({
     // reader was. Programmatic: the first sample takes it as the baseline, never as a crossing.
     const resumeTop = latest.current.actions.listTopFor?.(latest.current.state.queryGeneration) || 0
     if (resumeTop > 0) root.scrollTop = resumeTop
-    // Passive scroll/wheel/touch listeners keep Chromium's compositor-thread fast scrolling path
-    // active with zero main-thread blocking. Nothing here calls preventDefault.
+    // Blocking (never-cancelling) wheel/touch listeners are attached only in scroll auto-read
+    // mode so Chromium delivers the first event of a gesture before the scroll it causes,
+    // preserving strict causality (later input can never explain prior displacement).
+    // Nothing here calls preventDefault; off mode attaches no input listeners at all.
     root.addEventListener('scroll', schedule, { passive: true })
     root.addEventListener('pointermove', onPointerMove, { passive: true })
     if (scrollRead) {
-      root.addEventListener('wheel', wheel, { passive: true })
-      root.addEventListener('touchstart', touchStart, { passive: true })
-      root.addEventListener('touchmove', touchMove, { passive: true })
+      root.addEventListener('wheel', wheel, { passive: false })
+      root.addEventListener('touchstart', touchStart, { passive: false })
+      root.addEventListener('touchmove', touchMove, { passive: false })
       root.addEventListener('touchend', touchEnd, { passive: true })
       root.addEventListener('touchcancel', layout, { passive: true })
       root.addEventListener('keydown', key)

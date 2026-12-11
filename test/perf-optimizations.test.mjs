@@ -398,7 +398,7 @@ test('scroll crossing checks avoid redundant visibilityProbe calls per candidate
   assert.equal(store.getScrollBounds().candidates, 10)
 })
 
-test('list scroller registers passive wheel/touch listeners in scroll mode and none in off mode', async t => {
+test('list scroller uses non-passive wheel/touch in scroll mode for strict causality and detaches them in off mode', async t => {
   const I = createReader(React, primitives).internals
   const lib = createLibrary({ count: 50, newest: 2000 })
   const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'passive-test' }, isVisible: () => true })
@@ -422,10 +422,15 @@ test('list scroller registers passive wheel/touch listeners in scroll mode and n
   const m = await mount(React.createElement(Live))
   t.after(() => m.unmount())
 
-  for (const type of ['scroll', 'pointermove', 'wheel', 'touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+  for (const type of ['scroll', 'pointermove', 'touchend', 'touchcancel']) {
     const entry = added.find(item => item.type === type)
     assert.ok(entry, `expected ${type} listener in scroll mode`)
     assert.equal(entry.options?.passive, true, `${type} listener must be passive`)
+  }
+  for (const type of ['wheel', 'touchstart', 'touchmove']) {
+    const entry = added.find(item => item.type === type)
+    assert.ok(entry, `expected ${type} listener in scroll mode`)
+    assert.equal(entry.options?.passive, false, `${type} listener must remain non-passive in scroll mode for pre-scroll causality`)
   }
 
   // Switching to autoRead=off detaches scroll-authorization listeners so scrolling stays compositor-only.
@@ -437,7 +442,7 @@ test('list scroller registers passive wheel/touch listeners in scroll mode and n
   assert.equal(added.find(item => item.type === 'scroll')?.options?.passive, true)
 })
 
-test('compositor-scrolled passive wheel (cancelable=false) marks exposed rows safely and rejects leaps/jumps', async t => {
+test('prior programmatic displacement before a zero-motion wheel (cancelable or not) is never retroactively authorized', async t => {
   const I = createReader(React, primitives).internals
   const saved = {
     style: window.getComputedStyle,
@@ -479,7 +484,7 @@ test('compositor-scrolled passive wheel (cancelable=false) marks exposed rows sa
 
   setVisibility('visible')
   const lib = createLibrary({ count: 60, newest: 5000 })
-  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'passive-wheel' }, isVisible: () => true })
+  const store = I.createReaderStore({ rest: lib.rest, scope: { profile: 'causal-wheel' }, isVisible: () => true })
   t.after(() => store.dispose())
   await store.init()
   const actions = I.createReaderActions({ store })
@@ -499,42 +504,51 @@ test('compositor-scrolled passive wheel (cancelable=false) marks exposed rows sa
   assert.equal(store.isExposed(4997), true)
   assert.equal(store.isExposed(4996), false)
 
-  // 1. Passive compositor scroll: compositor updated scrollTop before wheel(cancelable=false) fired.
+  // 1. Regression: script moves scrollTop by 1 row (88px) before sample() records it, then a
+  // wheel event arrives without causing any further displacement — neither cancelable=false nor
+  // cancelable=true may retroactively explain the prior programmatic move.
+  for (const cancelable of [false, true]) {
+    await settle(() => store.refresh())
+    await tick(); await tick()
+    await settle(() => {
+      root.scrollTop = 88
+      const w = new FakeEvent('wheel', { cancelable })
+      w.deltaY = 88
+      w.deltaMode = 0
+      root.dispatchEvent(w)
+    })
+    await tick(); await tick(); await delay()
+    assert.deepEqual(readIds(), [], `prior programmatic move must not be authorized by later wheel (cancelable=${cancelable})`)
+  }
+
+  // 2. Positive control: a genuine wheel followed by native motion still marks exposed rows read,
+  // sets data-scrolling during motion, skips already-exposed row rects, and clears on pointermove.
+  await settle(() => store.refresh())
+  await tick(); await tick()
   rowRectCalls = 0
   await settle(() => {
-    root.scrollTop = 176
-    const w = new FakeEvent('wheel', { cancelable: false })
-    w.deltaY = 176
-    w.deltaMode = 0
-    root.dispatchEvent(w)
-  })
-  assert.equal(root.getAttribute('data-scrolling'), 'true', 'active scroll suppresses row hover repaints')
-  await tick(); await delay()
-  assert.deepEqual(readIds(), [5000, 4999])
-  // Already-exposed rows were skipped without re-measuring their rects.
-  assert.ok(rowRectCalls <= 6, `expected already-exposed rows to be skipped, got ${rowRectCalls} row rect reads`)
-
-  // Moving pointer clears data-scrolling immediately so hover returns without waiting for idle.
-  await settle(() => root.dispatchEvent(new FakeEvent('pointermove')))
-  assert.equal(root.getAttribute('data-scrolling'), null)
-
-  // 2. Oversized programmatic jump during a small passive wheel must be refused.
-  await settle(() => {
-    root.scrollTop = 1200
-    const w = new FakeEvent('wheel', { cancelable: false })
+    const w = new FakeEvent('wheel', { cancelable: true })
     w.deltaY = 88
     w.deltaMode = 0
     root.dispatchEvent(w)
+    root.scrollTop = 88
+    root.dispatchEvent(new FakeEvent('scroll'))
   })
+  await tick()
+  assert.equal(root.getAttribute('data-scrolling'), 'true', 'active scroll suppresses row hover repaints')
   await tick(); await delay()
-  assert.deepEqual(readIds(), [5000, 4999], 'oversized jump exceeded passive wheel delta')
+  assert.deepEqual(readIds(), [5000])
+  assert.ok(rowRectCalls <= 6, `expected already-exposed rows to be skipped, got ${rowRectCalls} row rect reads`)
+
+  await settle(() => root.dispatchEvent(new FakeEvent('pointermove')))
+  assert.equal(root.getAttribute('data-scrolling'), null)
 
   // 3. In autoRead=off mode, scrolling performs zero scroller/row rect reads.
   await settle(() => store.setAutoRead('off'))
   await tick()
   scrollerRectCalls = 0
   rowRectCalls = 0
-  for (let top = 1288; top <= 1728; top += 88) {
+  for (let top = 176; top <= 616; top += 88) {
     await settle(() => { root.scrollTop = top; root.dispatchEvent(new FakeEvent('scroll')) })
     await tick()
   }

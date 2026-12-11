@@ -3600,12 +3600,15 @@
           grant = null;
           schedule();
         };
-        const creditGrant = (rect, event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
+        const allow = (event, amount, { lead = 0, ms = INPUT_GRANT_MS, maxStep = Infinity } = {}) => {
+          const baseline = previous !== null;
+          const at = epoch;
+          const rect = seen();
+          if (!rect || !baseline || at !== epoch) return;
           const s = latest.current.state;
           const signature = signatureOf(rect, s);
           if (allowance(signature, s.autoRead) === null) grant = { settled: 0, pending: [], until: 0, moved: false, still: 0, signature, epoch, autoRead: s.autoRead };
-          if (event.cancelable === false) grant.settled += amount;
-          else grant.pending.push({ event, amount });
+          grant.pending.push({ event, amount });
           grant.moved = false;
           grant.still = 0;
           grant.lead = Math.min(2 * ROW_HEIGHT, INPUT_LEAD_STEPS * lead);
@@ -3613,30 +3616,6 @@
           grant.leadUntil = lead > 0 ? now() + INPUT_LEAD_MS : 0;
           grant.maxStep = maxStep;
           grant.until = Math.max(grant.until, now() + ms);
-        };
-        const allow = (event, amount, opts = {}) => {
-          const baseline = previous !== null;
-          const at = epoch;
-          if (event.cancelable === false && baseline && amount > 0) {
-            const top = Math.max(0, Number(root.scrollTop) || 0);
-            if (top > previous.top) {
-              const rect2 = visibleRect();
-              const s = latest.current.state;
-              if (!rect2 || previous.signature !== signatureOf(rect2, s)) {
-                sample();
-                return;
-              }
-              const hadActive = allowance(previous.signature, s.autoRead) !== null && grant.moved;
-              creditGrant(rect2, event, amount, opts);
-              sampleDidExpose = false;
-              const afterRect = sample(rect2);
-              if (afterRect && hadActive && !sampleDidExpose) expose(afterRect);
-              return;
-            }
-          }
-          const rect = seen();
-          if (!rect || !baseline || at !== epoch) return;
-          creditGrant(rect, event, amount, opts);
         };
         const modified = (event) => event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
         const wheel = (event) => {
@@ -3751,9 +3730,9 @@
         root.addEventListener("scroll", schedule, { passive: true });
         root.addEventListener("pointermove", onPointerMove, { passive: true });
         if (scrollRead) {
-          root.addEventListener("wheel", wheel, { passive: true });
-          root.addEventListener("touchstart", touchStart, { passive: true });
-          root.addEventListener("touchmove", touchMove, { passive: true });
+          root.addEventListener("wheel", wheel, { passive: false });
+          root.addEventListener("touchstart", touchStart, { passive: false });
+          root.addEventListener("touchmove", touchMove, { passive: false });
           root.addEventListener("touchend", touchEnd, { passive: true });
           root.addEventListener("touchcancel", layout, { passive: true });
           root.addEventListener("keydown", key);
