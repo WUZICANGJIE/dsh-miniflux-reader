@@ -6004,7 +6004,8 @@
     return {
       async models() {
         ensure();
-        const result = await ctx.remote.session.modelCatalog();
+        const models = ctx.get("remote.models");
+        const result = await (models ? models.catalog() : ctx.remote.session.modelCatalog());
         ensure();
         if (!result.ok) throw new Error("Model catalog unavailable");
         return result.value;

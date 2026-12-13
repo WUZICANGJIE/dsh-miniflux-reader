@@ -344,7 +344,7 @@ test('draft memory is isolated by host generation and surface; the native catalo
   assert.equal(memory.dirty(), false)
   let connected = true
   const events = [], releases = []
-  const host = createSettingsHost({ remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog() }) },
+  const host = createSettingsHost({ get: () => undefined, remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog() }) },
     credentials: { describe: async () => ({ ok: true, value: { FIXTURE_KEY: { configured: true, writable: false, value: 'must-not-leak' } } }) },
     $on: (event, fn) => { events.push([event, fn]); return () => releases.push(event) },
   } }, () => connected)
@@ -354,6 +354,19 @@ test('draft memory is isolated by host generation and surface; the native catalo
   assert.equal(events.length, 5); release(); assert.equal(releases.length, 5)
   connected = false
   await assert.rejects(host.models(), /Connection changed/)
+})
+
+test('settings read the DSH 0.3 catalog and never retry failures on the legacy API', async () => {
+  const value = catalog()
+  const models = { catalog: async () => ({ ok: true, value }) }
+  const remote = {}
+  const host = createSettingsHost({ remote, get: name => name === 'remote.models' ? models : undefined }, () => true)
+  assert.deepEqual(await host.models(), value)
+  let legacyReads = 0
+  remote.session = { modelCatalog: async () => { legacyReads++; return { ok: true, value } } }
+  models.catalog = async () => ({ ok: false })
+  await assert.rejects(host.models(), /Model catalog unavailable/)
+  assert.equal(legacyReads, 0)
 })
 
 for (const [origin, destination, ref] of [

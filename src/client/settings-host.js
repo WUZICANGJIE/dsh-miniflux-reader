@@ -4,7 +4,9 @@ export function createSettingsHost(ctx, current) {
   return {
     async models() {
       ensure()
-      const result = await ctx.remote.session.modelCatalog()
+      // DSH 0.2 has no remote.models service; requiring it would prevent startup.
+      const models = ctx.get('remote.models')
+      const result = await (models ? models.catalog() : ctx.remote.session.modelCatalog())
       ensure()
       if (!result.ok) throw new Error('Model catalog unavailable')
       return result.value
