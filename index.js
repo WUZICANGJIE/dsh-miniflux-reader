@@ -1,4 +1,4 @@
-import { createMinifluxService, parseRequestJSON } from './src/server/service.js'
+import { createMinifluxService, isAbortError, parseRequestJSON, ReaderError, warnFailure } from './src/server/service.js'
 import z from '@deepseek-ai/schemastery'
 
 export const name = 'miniflux-reader'
@@ -16,6 +16,13 @@ export const Config = z.object({
 })
 const MAX_BODY = 4096
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
+
+// Writes can return a failed verification or an uncertain PUT even on HTTP 200.
+function warnWrite(purpose, result) {
+  if (result.uncertain) warnFailure(purpose, 'write', 'uncertain')
+  else if (result.outcome === 'unknown') warnFailure(purpose, 'readback', 'unknown')
+  else if (result.outcome === 'mismatch') warnFailure(purpose, 'readback', 'mismatch')
+}
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
@@ -81,9 +88,21 @@ export function makeRoutes(service) {
           const after = await service.status(options)
           if (status.account_scope !== after.account_scope) return json({ detail: 'The Miniflux account changed.', code: 'scope_changed', account_scope: after.account_scope || 'unconfigured' }, 409)
         }
+        if (method === 'POST' && !request.signal.aborted && !service.disposed) warnWrite(suffix, result)
         return json(result)
       } catch (error) {
         const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 502
+        // Summary owns provider diagnostics before errors are translated for the client.
+        const handled = suffix === 'summary' && error instanceof ReaderError
+        const cancelled = request.signal.aborted || service.disposed || isAbortError(error)
+        if (!cancelled && !handled) {
+          if (method === 'POST' && (error.uncertain === true || error.outcome === 'unknown')) {
+            warnWrite(suffix, error)
+          } else if (status >= 500 || (suffix === 'connection-check' && error.code === 'connection_failed')) {
+            const auth = error.code === 'connection_auth' || error.code === 'upstream_auth'
+            warnFailure(suffix, 'request', status === 504 ? 'timeout' : auth ? 'auth' : 'failed')
+          }
+        }
         return json({ detail: status === 502 && !error.detail ? 'The reader service could not complete this request.' : (error.detail || error.message), ...(error.outcome ? { outcome: error.outcome } : {}), ...(typeof error.uncertain === 'boolean' ? { uncertain: error.uncertain } : {}), ...(error.code ? { code: error.code } : {}), ...(error.account_scope ? { account_scope: error.account_scope } : {}) }, status)
       }
     }

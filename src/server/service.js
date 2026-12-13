@@ -45,6 +45,17 @@ function releaseUpstream() {
   upstreamActive--
 }
 
+export function isAbortError(error) {
+  try { return error?.name === 'AbortError' } catch { return false }
+}
+
+// Purpose is the registered suffix, never the request URL or a client-supplied field.
+export function warnFailure(purpose, stage, code) {
+  try {
+    console.warn(`[miniflux-reader] purpose=${purpose} stage=${stage} code=${code}`)
+  } catch { /* Logging must never change a response. */ }
+}
+
 export class ReaderError extends Error {
   constructor(status, detail, extra = {}) {
     super(detail)
@@ -138,7 +149,7 @@ function baseUrl(raw) {
   } catch { throw new ReaderError(503, 'Configure a Miniflux HTTPS origin (HTTP is allowed only on loopback).') }
 }
 
-function summaryFailure(code) {
+function summaryFailure(code, attempt) {
   const messages = {
     ACCOUNT_SIGN_IN_REQUIRED: 'Sign in to your DeepSeek account in DSH, then try summarizing again.',
     MISSING_CREDENTIAL: 'Configure the selected model in DSH Settings → Models.',
@@ -150,7 +161,8 @@ function summaryFailure(code) {
     QUOTA: 'The selected model has insufficient quota for this summary.',
     CLIENT_UPGRADE_REQUIRED: 'The selected model requires a newer DSH version.',
   }
-  const known = Object.hasOwn(messages, code)
+  const known = typeof code === 'string' && Object.hasOwn(messages, code)
+  attempt.code = known || code === 'SIWC_UNSUPPORTED_PARAMETER' ? code : 'provider_error'
   return new ReaderError(known ? 503 : 502, known ? messages[code] : 'The summary provider could not complete this request.')
 }
 
@@ -163,7 +175,7 @@ async function abortableSummary(run, signal) {
 }
 
 /** One isolated LLM attempt: provider authentication stays with DSH; no Agent or Session. */
-async function hostSummary(llm, selection, prompt, signal, verifyScope) {
+async function hostSummary(llm, selection, prompt, signal, verifyScope, attempt) {
   return abortableSummary(async () => {
     // Host adapters own output-token defaults; some reject an explicit cap.
     const call = await llm.prepareCall({ provider: selection.provider, model: selection.model }, signal, (controls, model) => {
@@ -173,6 +185,8 @@ async function hostSummary(llm, selection, prompt, signal, verifyScope) {
     await verifyScope()
     signal.throwIfAborted()
     let size = 0; let finished = false
+    attempt.stage = 'stream'
+    attempt.code = 'invalid_response'
     const blocks = new Map()
     for await (const chunk of call.stream({ ...call.config, system: SUMMARY_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
@@ -188,7 +202,10 @@ async function hostSummary(llm, selection, prompt, signal, verifyScope) {
         blocks.set(chunk.index, chunk.block)
       }
       if (chunk.type === 'finish') {
-        if (['error', 'aborted'].includes(chunk.reason?.kind)) throw summaryFailure(chunk.reason.failure?.code)
+        if (['error', 'aborted'].includes(chunk.reason?.kind)) {
+          attempt.cancelled = chunk.reason.kind === 'aborted'
+          throw summaryFailure(chunk.reason.failure?.code, attempt)
+        }
         if (chunk.reason?.kind !== 'stop') throw new ReaderError(502, 'The summary was incomplete. Try again explicitly or select another model.')
         finished = true
       }
@@ -625,6 +642,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     return [raw.total, row.id]
   }
   return {
+    get disposed() { return disposed },
     async configuration() {
       const c = configuration()
       const ref = c.apiKeyEnv ?? 'MINIFLUX_API_KEY'
@@ -782,14 +800,21 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 12_000 || typeof body.input_version !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(body.input_version)) bad('Invalid summary input.')
       const summaryConfig = configuration()
       const mode = summaryConfig.summaryMode || 'default'
-      if (!['default', 'model', 'deepseek-api'].includes(mode)) throw new ReaderError(503, 'Select a summary model in Miniflux settings.')
-      if (summaryActive >= 2) throw new ReaderError(503, 'The summary provider is busy; try again shortly.')
+      if (!['default', 'model', 'deepseek-api'].includes(mode)) {
+        warnFailure('summary', 'admission', 'invalid_mode')
+        throw new ReaderError(503, 'Select a summary model in Miniflux settings.')
+      }
+      if (summaryActive >= 2) {
+        warnFailure('summary', 'admission', 'busy')
+        throw new ReaderError(503, 'The summary provider is busy; try again shortly.')
+      }
       summaryActive++
       const controller = new AbortController()
       summaryControllers.add(controller)
       const signal = opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal
       const timer = setTimeout(() => controller.abort(), 60_000)
       const expectedScope = opts.accountScope
+      const attempt = { stage: 'model', code: 'unavailable' }
       let admittedEpoch
       const verifyScope = () => abortableSummary(async () => {
         const config = { ...configuration() }
@@ -818,30 +843,44 @@ export function createMinifluxService(config = {}, dependencies = {}) {
             if (!available) throw new ReaderError(503, 'The selected summary model is no longer available. Choose another model in Miniflux settings.', { code: 'summary_model_unavailable' })
             signalCheck(signal)
           }
-          const result = await hostSummary(llm, selection, body.prompt, signal, verifyScope)
+          attempt.stage = 'prepare'
+          const result = await hostSummary(llm, selection, body.prompt, signal, verifyScope, attempt)
           await verifyScope()
           return { entry_id: body.entry_id, input_version: body.input_version, ...result, truncated: false }
         }
+        attempt.stage = 'credential'
+        attempt.code = 'failed'
         let key
         try { key = (await resolveCredential('DEEPSEEK_API_KEY'))?.value }
         catch { throw new ReaderError(503, 'The summary credential could not be read from DSH.') }
         if (typeof key !== 'string' || !/^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(key)) throw new ReaderError(503, 'Configure the DeepSeek API key in DSH Settings → Models, or choose another summary model.')
         await verifyScope()
         signal.throwIfAborted()
+        attempt.stage = 'direct'
         const response = await fetchImpl(SUMMARY_URL, { method: 'POST', redirect: 'manual', signal,
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'identity' },
           body: JSON.stringify({ model: SUMMARY_MODEL, messages: [{ role: 'system', content: SUMMARY_SYSTEM_PROMPT }, { role: 'user', content: body.prompt }], stream: false, reasoning_effort: 'none', max_tokens: 1500 }),
         })
-        if (response.status !== 200) { await cancelBody(response.body); throw new ReaderError(response.status === 429 ? 503 : 502, 'The summary provider refused this request.') }
+        if (response.status !== 200) {
+          attempt.code = response.status === 429 ? 'rate_limit' : 'refused'
+          await cancelBody(response.body)
+          throw new ReaderError(response.status === 429 ? 503 : 502, 'The summary provider refused this request.')
+        }
+        attempt.code = 'invalid_response'
         const raw = await boundedJSON(response, 64 * 1024)
         const choice = raw?.choices?.[0]; const message = choice?.message
         if (!Array.isArray(raw?.choices) || raw.choices.length !== 1 || choice.finish_reason !== 'stop' || !object(message) || message.tool_calls || message.refusal || typeof message.content !== 'string' || !message.content.trim() || message.content.length > 12_000) throw new ReaderError(502, 'The summary provider returned an invalid summary.')
         await verifyScope()
         return { entry_id: body.entry_id, input_version: body.input_version, text: message.content.trim(), model: SUMMARY_MODEL, provider: 'deepseek', truncated: false }
       } catch (error) {
-        if (error instanceof ReaderError) throw error
-        if (signal.aborted) throw new ReaderError(504, 'The summary request was cancelled or timed out.')
-        throw summaryFailure(error?.code)
+        const failure = error instanceof ReaderError ? error : signal.aborted
+          ? new ReaderError(504, 'The summary request was cancelled or timed out.')
+          : summaryFailure(error?.code, attempt)
+        if (failure.status >= 500 && !disposed && !opts.signal?.aborted && !attempt.cancelled) {
+          if (controller.signal.aborted) warnFailure('summary', attempt.stage, 'timeout')
+          else if (!isAbortError(error)) warnFailure('summary', attempt.stage, attempt.code)
+        }
+        throw failure
       } finally { clearTimeout(timer); summaryControllers.delete(controller); summaryActive-- }
     },
     async reset() { caches.clear(); hints.clear(); cacheEpoch++; return { ok: true } },

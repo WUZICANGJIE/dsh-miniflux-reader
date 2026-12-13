@@ -1,6 +1,6 @@
 {
   "name": "dsh-miniflux-reader",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "type": "module",
   "description": "Read, search and star articles from your Miniflux feeds.",
   "license": "MIT",
