@@ -33,6 +33,7 @@ EXPECTED = {
         "README.md",
         "client.js",
         "cordis.patch.yml",
+        "icon.svg",
         "index.js",
         "locale/en.json",
         "locale/zh.json",

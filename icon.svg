@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" fill="none" role="img" aria-label="Miniflux Reader">
+  <defs>
+    <linearGradient id="miniflux-rss" x1="18" y1="7" x2="18" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#54ECE7" />
+      <stop offset="1" stop-color="#658EFF" />
+    </linearGradient>
+  </defs>
+  <path d="M9 9a18 18 0 0 1 18 18 M9 17a10 10 0 0 1 10 10" stroke="url(#miniflux-rss)" stroke-width="2.4" stroke-linecap="round" />
+  <circle cx="10.6" cy="25.4" r="2.6" fill="url(#miniflux-rss)" />
+</svg>

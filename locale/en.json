@@ -1,1 +1,6 @@
-{"title":"Miniflux Reader","description":"Read your Miniflux feeds."}
+{
+  "meta": {
+    "title": "Miniflux Reader",
+    "description": "Read, search and star articles from your Miniflux feeds."
+  }
+}

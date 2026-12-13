@@ -1,1 +1,6 @@
-{"title":"Miniflux 阅读器","description":"阅读 Miniflux 订阅。"}
+{
+  "meta": {
+    "title": "Miniflux 阅读器",
+    "description": "阅读、搜索和收藏 Miniflux 订阅中的文章。"
+  }
+}

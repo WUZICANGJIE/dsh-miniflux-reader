@@ -29,6 +29,7 @@ FILES = {
     "README.md": b"# test\n",
     "client.js": b"console.log('client');\n",
     "cordis.patch.yml": b"patch: test\n",
+    "icon.svg": b'<svg xmlns="http://www.w3.org/2000/svg"/>\n',
     "index.js": b"export const value = 1;\n",
     "locale/en.json": b'{"en": true}\n',
     "locale/zh.json": b'{"zh": true}\n',
@@ -91,7 +92,7 @@ class PackGateTests(unittest.TestCase):
         summary = self.check(tarball)
         self.assertEqual(summary["name"], PKG)
         self.assertEqual(summary["version"], VERSION)
-        self.assertEqual(len(summary["files"]), 10)
+        self.assertEqual(summary["files"], sorted(FILES))
         self.assertEqual(summary["sha256"], hashlib.sha256(tarball.read_bytes()).hexdigest())
 
     def test_missing_file_rejected(self):
@@ -196,7 +197,7 @@ class PackGateTests(unittest.TestCase):
                 info.mode = 0o755
                 tf.addfile(info)
         summary = self.check(out)
-        self.assertEqual(len(summary["files"]), 10)
+        self.assertEqual(summary["files"], sorted(FILES))
 
     def test_tag_must_match_package_version(self):
         with self.assertRaisesRegex(pack_gate.GateError, "tag.*version|version.*tag"):
