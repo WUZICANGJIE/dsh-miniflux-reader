@@ -779,23 +779,10 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   // settlement, so GET flags cannot consume slots needed by a late rejection.
   let reservedWriteIds = []
 
-  let indexedEntries = null
-  const entryIndex = new Map()
-  const syncEntryIndex = () => {
-    if (indexedEntries === state.entries) return
-    indexedEntries = state.entries
-    entryIndex.clear()
-    for (let i = 0; i < indexedEntries.length; i += 1) entryIndex.set(indexedEntries[i].id, i)
-  }
-  const entryIndexOf = id => {
-    syncEntryIndex()
-    const idx = entryIndex.get(id)
-    return idx === undefined ? -1 : idx
-  }
+  const entryIndexOf = id => indexOfEntry(state.entries, id)
   const entryById = id => {
-    syncEntryIndex()
-    const idx = entryIndex.get(id)
-    return idx === undefined ? undefined : indexedEntries[idx]
+    const index = entryIndexOf(id)
+    return index === -1 ? undefined : state.entries[index]
   }
 
   const liveScopeMatches = () => scopeKeyOf(readScope()) === state.scopeKey
@@ -936,7 +923,15 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       const known = item && byId.get(item.id)
       return known ? { ...item, status: known.status, starred: known.starred, ...(known.uncertain ? { uncertain: true } : {}) } : item
     }
-    patch({ entries: state.entries.map(merge), article: state.article ? merge(state.article) : state.article })
+    // Read-back changes flags, never IDs or order. Old snapshots keep their own rows.
+    const positions = entryPositions(state.entries)
+    const entries = state.entries.slice()
+    for (const id of byId.keys()) {
+      const index = positions.get(id)
+      if (index !== undefined) entries[index] = merge(entries[index])
+    }
+    entriesIndexCache.set(entries, positions)
+    patch({ entries, article: state.article ? merge(state.article) : state.article })
     return byId
   }
 
@@ -1512,14 +1507,20 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         if (!raw.length && Number(body.total) > 0 && body?.has_more === undefined && !(more && last !== null && last < cursor)) throw new Error(L.noProgressAppend)
         observeUncertainty(token, raw)
         if (!owned()) return
-        const seen = new Set(state.entries.map(e => e.id))
-        const added = raw.filter(e => { if (seen.has(e.id)) return false; seen.add(e.id); return true }).map(e => withOverrides(e, sinceSeq))
-        const entries = [...state.entries, ...added]
-        const excess = Math.max(0, entries.length - MAX_RETAINED_ENTRIES)
+        const positions = entryPositions(state.entries)
+        const seen = new Set()
+        const added = []
+        for (const entry of raw) {
+          if (positions.has(entry.id) || seen.has(entry.id)) continue
+          seen.add(entry.id)
+          added.push(withOverrides(entry, sinceSeq))
+        }
+        const excess = Math.max(0, state.entries.length + added.length - MAX_RETAINED_ENTRIES)
         const safeNow = Math.max(0, viewportStart - state.baseIndex - ROW_OVERSCAN * 3)
         if (excess > safeNow) throw new Error(L.historyLimit)
-        const retained = entries.slice(excess)
-        const kept = new Set(retained.map(e => e.id))
+        const retained = state.entries.slice(excess)
+        retained.push(...added)
+        const kept = entryPositions(retained)
         for (const id of exposed) if (!kept.has(id)) exposed.delete(id)
         const writeErrors = Object.fromEntries(Object.entries(state.writeErrors).filter(([id]) => kept.has(Number(id)) || Number(id) === state.selectedId))
         const total = Number.isFinite(body.total) ? body.total : 0
@@ -1563,10 +1564,16 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     }
     const [categories, feeds] = await Promise.all([read('/categories'), read('/feeds')])
     if (!current(token)) return
-    // A failed re-read keeps what this account already shows rather than blanking the sidebar.
+    // Keep memoized sidebar/menu inputs only when every fresh DTO and its order agree.
+    // A failed re-read still leaves this account's previous counts in place.
+    const collection = (next, previous) => {
+      if (!Array.isArray(next) || next === previous) return previous
+      return next.length === previous.length && next.every((item, i) =>
+        item && previous[i] && sameFlatObject(item, previous[i])) ? previous : next
+    }
     patch({
-      categories: categories && Array.isArray(categories.categories) ? categories.categories : state.categories,
-      feeds: feeds && Array.isArray(feeds.feeds) ? feeds.feeds : state.feeds
+      categories: collection(categories?.categories, state.categories),
+      feeds: collection(feeds?.feeds, state.feeds)
     })
   }
 
@@ -1609,8 +1616,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       bulkRun = null
       suppressed.clear()
       userIntent.clear()
-      indexedEntries = null
-      entryIndex.clear()
       listeners.clear()
     },
 
@@ -2448,6 +2453,9 @@ function parseArticleHtml(html, sourceUrl) {
 
   let cursor = 0
   while (cursor < source.length) {
+    // At the node cap only the last text node can still grow. Each ancestor
+    // ends in the element below it, so closing tags cannot reveal more text.
+    if (nodeBudget === 0 && (textBudget === 0 || parentNode().children.at(-1)?.type !== 'text')) break
     const open = source.indexOf('<', cursor)
     if (open === -1) {
       if (droppedDepth === 0 && textBudget > 0) addText(source.slice(cursor))
@@ -2493,7 +2501,7 @@ function parseArticleHtml(html, sourceUrl) {
       if (closing) closeTag(closing[1].toLowerCase())
       continue
     }
-    const tag = parseTag(raw, droppedDepth === 0)
+    const tag = parseTag(raw, droppedDepth === 0 && nodeBudget > 0)
     if (!tag) {
       addText('<' + raw + '>')
       continue
@@ -2504,7 +2512,7 @@ function parseArticleHtml(html, sourceUrl) {
     }
     impliedEnd(tag.name)
     if (VOID_TAGS.has(tag.name) || tag.selfClosing) {
-      openVoid(tag.name, tag.attrs)
+      if (nodeBudget > 0) openVoid(tag.name, tag.attrs)
       continue
     }
     const parent = parentNode()
@@ -2516,7 +2524,7 @@ function parseArticleHtml(html, sourceUrl) {
     }
     if (stack.length >= MAX_OPEN_TAGS) continue
     const mapped = droppedDepth > 0 ? null : approvedTag(tag.name)
-    if (!mapped || stack.length > MAX_DEPTH) {
+    if (!mapped || stack.length > MAX_DEPTH || nodeBudget === 0) {
       pushEntry({ tag: tag.name, node: null, dropped: false, parent })
       continue
     }
@@ -2591,12 +2599,12 @@ function renderArticleNodes(nodes, options = {}) {
     if (node.type === 'image') {
       return jsx(ArticleImage, { node }, key)
     }
-    const children = node.children.map((child, index) => renderNode(child, String(index)))
+    const children = node.children
+    const props = node.tag === 'a' ? {} : { ...node.attrs }
+    if (children.length === 1) props.children = renderNode(children[0], '0')
+    else if (children.length > 1) props.children = children.map((child, index) => renderNode(child, String(index)))
     if (node.tag === 'a') {
       const href = node.attrs.href
-      const props = {}
-      if (children.length === 1) props.children = children[0]
-      else if (children.length > 1) props.children = children
       if (href) {
         const activate = event => {
           if (event && typeof event.preventDefault === 'function') event.preventDefault()
@@ -2612,11 +2620,7 @@ function renderArticleNodes(nodes, options = {}) {
           if (event && (event.key === 'Enter' || event.key === ' ')) activate(event)
         }
       }
-      return (children.length > 1 ? jsxs : jsx)('a', props, key)
     }
-    const props = { ...node.attrs }
-    if (children.length === 1) props.children = children[0]
-    else if (children.length > 1) props.children = children
     return (children.length > 1 ? jsxs : jsx)(node.tag, props, key)
   }
 
@@ -3030,16 +3034,20 @@ function ViewSwitcher({ view, onChange, fullWidth = false }) {
 
 const EMPTY_LIST = Object.freeze([])
 const entriesIndexCache = new WeakMap()
-function indexOfEntry(entries, id) {
-  if (!Array.isArray(entries) || id == null) return -1
+// The store and view share one read-only ID index per list order.
+function entryPositions(entries) {
   let map = entriesIndexCache.get(entries)
   if (!map) {
     map = new Map()
     for (let i = 0; i < entries.length; i += 1) map.set(entries[i].id, i)
     entriesIndexCache.set(entries, map)
   }
-  const idx = map.get(id)
-  return idx === undefined ? -1 : idx
+  return map
+}
+
+function indexOfEntry(entries, id) {
+  if (!Array.isArray(entries) || id == null) return -1
+  return entryPositions(entries).get(id) ?? -1
 }
 
 /** The global unread list's total: Miniflux's category totals, else the feed counters. Feeds and
@@ -3072,9 +3080,10 @@ const totalUnreadOf = (categories, feeds) => {
   return total
 }
 
+const BADGE_STYLE = { color: T.muted, flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontWeight: 400 }
 /** A sidebar count: shown only when there is something unread, tabular so columns align. */
-const unreadBadge = (count, hint) =>
-  count > 0 ? jsx('span', { 'data-unread-count': String(count), title: hint || L.unread, style: { color: T.muted, flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontWeight: 400 }, children: count.toLocaleString(L.numberLocale) }, 'count') : null
+const unreadBadge = (count, hint, formatCount) =>
+  count > 0 ? jsx('span', { 'data-unread-count': String(count), title: hint || L.unread, style: BADGE_STYLE, children: formatCount(count) }, 'count') : null
 
 const sidebarButton = (selected, extra = {}) => ({
   ...row({ width: '100%', justifyContent: 'space-between', minWidth: 0 }),
@@ -3090,29 +3099,40 @@ const sidebarButton = (selected, extra = {}) => ({
   ...extra
 })
 
-const sidebarLabel = text => jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }, children: text }, 'title')
+const FEED_BUTTON = sidebarButton(false, { padding: '0.25rem 0.5rem 0.25rem 1.25rem' })
+const FEED_BUTTON_MUTED = { ...FEED_BUTTON, color: T.muted }
+const FEED_BUTTON_SELECTED = sidebarButton(true, { padding: FEED_BUTTON.padding })
+const SIDEBAR_LABEL = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
+const sidebarLabel = text => jsx('span', { style: SIDEBAR_LABEL, children: text }, 'title')
 
-function renderSidebarFeedRow(feed, selectedFeed, hidden, actions) {
-  const isSelected = selectedFeed === feed.id
+// Count refreshes return fresh DTOs even for untouched feeds. Pass only display inputs.
+function renderSidebarFeedRow(feed, selectedFeed, hidden, actions, formatCount) {
+  return jsx(SidebarFeedRow, {
+    id: feed.id, title: feed.title, unread: feed.unread_count,
+    isSelected: selectedFeed === feed.id, hidden, actions, formatCount
+  }, 'feed-' + feed.id)
+}
+
+const SidebarFeedRow = memo(function SidebarFeedRow({ id, title, unread, isSelected, hidden, actions, formatCount }) {
   return jsx(
     'button',
     {
       type: 'button',
-      'data-feed-id': String(feed.id),
+      'data-feed-id': String(id),
       'data-sidebar-item': 'feed',
       'data-selected': isSelected ? 'true' : 'false',
       'aria-current': isSelected ? 'true' : undefined,
-      title: feed.title,
-      onClick: () => actions.selectFeed(feed.id),
+      title,
+      onClick: () => actions.selectFeed(id),
       // A feed with nothing unread recedes; it stays selectable for Starred/All.
-      style: sidebarButton(isSelected, { padding: '0.25rem 0.5rem 0.25rem 1.25rem', ...(feed.unread_count > 0 || isSelected ? {} : { color: T.muted }) }),
-      children: [sidebarLabel(feed.title), unreadBadge(feed.unread_count, hidden ? L.hiddenFromUnread : '')]
+      style: isSelected ? FEED_BUTTON_SELECTED : unread > 0 ? FEED_BUTTON : FEED_BUTTON_MUTED,
+      children: [sidebarLabel(title), unreadBadge(unread, hidden ? L.hiddenFromUnread : '', formatCount)]
     },
-    'feed-' + feed.id
+    'feed-' + id
   )
-}
+})
 
-const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, open, selected, selectedFeed, hasHiddenChild, actions, locale: _locale }) {
+const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, open, selected, selectedFeed, hasHiddenChild, actions, formatCount }) {
   const hint = category.hide_globally ? L.hiddenFromUnread : hasHiddenChild ? L.includesHiddenFeeds : ''
   const toggle = () => { if (typeof actions.toggleCategory === 'function') actions.toggleCategory(category.id) }
   return jsxs(
@@ -3133,7 +3153,7 @@ const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, ope
                 'aria-current': selected ? 'true' : undefined,
                 title: category.title,
                 style: sidebarButton(selected, { fontWeight: 600 }),
-                children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint)]
+                children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint, formatCount)]
               },
               'head'
             ),
@@ -3151,7 +3171,7 @@ const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, ope
             }, 'toggle')
           ]
         }, 'head-row'),
-        open ? jsx('div', { 'data-category-feeds': String(category.id), children: childrenFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally || category.hide_globally), actions)) }, 'feeds') : null
+        open ? jsx('div', { 'data-category-feeds': String(category.id), children: childrenFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally || category.hide_globally), actions, formatCount)) }, 'feeds') : null
       ]
     },
     'category-' + category.id
@@ -3193,6 +3213,8 @@ function sidebarModelOf(categories, feeds) {
 
 /** Memoized on its own inputs: list scrolling, writes and article changes do not rebuild it. */
 const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryId: selectedCategory, feedId: selectedFeed, view, actions, collapsedCategories = [], locale }) {
+  // One formatter per displayed language; its identity also refreshes translated hints.
+  const formatCount = useMemo(() => new Intl.NumberFormat(L.numberLocale).format, [locale])
   const { byCategory, orphanFeeds, totalUnread, hasHidden, categoryHasHidden, feedCategoryById } = sidebarModelOf(categories, feeds)
   // Collapsed categories are a per-client preference; a selected feed's category stays open.
   const collapsed = Array.isArray(collapsedCategories) && collapsedCategories.length ? new Set(collapsedCategories) : EMPTY_SET
@@ -3234,7 +3256,7 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
                 onClick: () => actions.clearScope(),
                 title: hasHidden ? L.globalUnreadScope : undefined,
                 style: sidebarButton(selectedFeed === null && selectedCategory === null, { fontWeight: 600 }),
-                children: [sidebarLabel(L.allFeeds), unreadBadge(totalUnread, hasHidden ? L.globalUnreadScope : undefined)]
+                children: [sidebarLabel(L.allFeeds), unreadBadge(totalUnread, hasHidden ? L.globalUnreadScope : undefined, formatCount)]
               },
               'all-feeds'
             ),
@@ -3252,12 +3274,12 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
                   selectedFeed: containsSelectedFeed ? selectedFeed : null,
                   hasHiddenChild: categoryHasHidden.has(category.id),
                   actions,
-                  locale
+                  formatCount
                 }, 'category-' + category.id)
               })
             }, 'categories'),
             orphanFeeds.length > 0
-              ? jsx('div', { children: orphanFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally), actions)) }, 'orphans')
+              ? jsx('div', { children: orphanFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally), actions, formatCount)) }, 'orphans')
               : null
           ]
         }, 'subscriptions')
@@ -3483,23 +3505,24 @@ function Pagination({ state, actions }) {
  * DSH's Menu accepts separators, label rows and React labels. A category's selectable heading
  * stays beside its indented feeds, without a nested menu that would make touch navigation harder.
  */
-function NarrowFilters({ state, actions }) {
+const NarrowFilters = memo(function NarrowFilters({ categories, feeds, categoryId, feedId, view, actions, locale }) {
   const [open, setOpen] = useState(false)
-  const value = state.feedId != null ? 'feed:' + state.feedId : state.categoryId != null ? 'category:' + state.categoryId : 'all'
+  const value = feedId != null ? 'feed:' + feedId : categoryId != null ? 'category:' + categoryId : 'all'
   // Pending writes and selection changes do not rebuild collection-dependent menu items.
   // The selected label and open state stay live below, independently of this cache.
   const items = useMemo(() => {
-    const counted = (name, count) => name + (count > 0 ? ' · ' + count.toLocaleString(L.numberLocale) : '')
-    const hiddenCategories = new Set(state.categories.filter(category => category.hide_globally).map(category => category.id))
+    const formatCount = new Intl.NumberFormat(L.numberLocale).format
+    const counted = (name, count) => name + (count > 0 ? ' · ' + formatCount(count) : '')
+    const hiddenCategories = new Set(categories.filter(category => category.hide_globally).map(category => category.id))
     const hiddenFeed = feed => feed.hide_globally || hiddenCategories.has(feed.category_id)
-    const allLabel = counted(L.allFeeds, totalUnreadOf(state.categories, state.feeds))
+    const allLabel = counted(L.allFeeds, totalUnreadOf(categories, feeds))
     const items = [{ id: 'all', label: allLabel, text: allLabel }]
     const choice = (kind, id, text, hint) => ({ id: kind + ':' + id, text,
       label: jsx('span', { 'data-scope-kind': kind, title: hint || undefined, style: kind === 'category' ? SCOPE_CATEGORY_ITEM : SCOPE_FEED_ITEM, children: text }) })
-    const byCategory = new Map(state.categories.map(category => [category.id, []]))
+    const byCategory = new Map(categories.map(category => [category.id, []]))
     const orphans = []
-    for (const feed of state.feeds) (byCategory.get(feed.category_id) || orphans).push(feed)
-    for (const category of state.categories) {
+    for (const feed of feeds) (byCategory.get(feed.category_id) || orphans).push(feed)
+    for (const category of categories) {
       items.push({ type: 'separator', id: 'separator:' + category.id })
       items.push(choice('category', category.id, counted(L.allIn(category.title), category.unread_count), category.hide_globally ? L.hiddenFromUnread : byCategory.get(category.id).some(hiddenFeed) ? L.includesHiddenFeeds : ''))
       for (const feed of byCategory.get(category.id)) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
@@ -3507,10 +3530,10 @@ function NarrowFilters({ state, actions }) {
     if (orphans.length) items.push({ type: 'separator', id: 'separator:other' }, { type: 'label', id: 'label:other', text: L.otherFeeds })
     for (const feed of orphans) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
     return items
-  }, [state.categories, state.feeds, activeLocale])
+  }, [categories, feeds, locale])
   const selectedLabel = items.find(item => item.id === value)?.text || L.allFeeds
   return jsxs('div', { 'data-control': 'narrow-filters', style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 16px', borderBottom: '1px solid ' + T.border }, children: [
-    jsx(ViewSwitcher, { view: state.view, onChange: actions.setView }, 'views'),
+    jsx(ViewSwitcher, { view, onChange: actions.setView }, 'views'),
     jsx('div', { onKeyDown: event => { if (open) event.stopPropagation() }, style: { minWidth: 0 }, children: jsx(P.Menu, { className: 'miniflux-scope-menu', open, onClose: () => setOpen(false), selectedId: value, items, onSelect: next => {
       setOpen(false)
       if (next === value) return
@@ -3526,7 +3549,7 @@ function NarrowFilters({ state, actions }) {
       ]
     }) }) }, 'scope')
   ] })
-}
+})
 
 /** Scope picker items: a category heads its feeds, which sit indented beneath it. */
 const SCOPE_CATEGORY_ITEM = { fontWeight: 600 }
@@ -4322,6 +4345,47 @@ function ShortcutsPanel({ actions }) {
   }, 'shortcuts')
 }
 
+// Keep the controls independent of selected rows, pending writes and article flags.
+const ListToolbar = memo(function ListToolbar({ count, actions, ...state }) {
+  const toolbarRow = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '0.5rem', minWidth: 0 }
+  return jsxs(
+    'div',
+    {
+      'data-list-toolbar': 'true',
+      style: {
+        display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 0,
+        borderBottom: '1px solid ' + T.border,
+        padding: '0.75rem 0.75rem 0.5rem'
+      },
+      children: [
+        jsxs('div', { 'data-toolbar-row': 'search', style: { ...toolbarRow, gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: '0.25rem' }, children: [
+          typeof actions.setSearch === 'function'
+            ? jsx(SearchBox, { value: state.search || '', onSearch: actions.setSearch, onDraft: actions.setSearchDraft }, 'search-' + state.scopeGeneration)
+            : jsx('span', {}, 'no-search'),
+          jsx(Button, {
+            type: 'button', variant: 'ghost', size: 'icon-xs', 'data-control': 'refresh',
+            'aria-label': state.refreshing ? L.refreshing : L.refresh,
+            title: state.refreshing ? L.refreshing : L.refresh,
+            loading: Boolean(state.refreshing), onClick: actions.refresh,
+            children: jsx(Codicon, { name: 'refresh', size: 14, spinning: Boolean(state.refreshing) })
+          }, 'refresh'),
+          jsx(MoreMenu, { state, actions }, 'more')
+        ] }, 'search'),
+        jsxs('div', { 'data-toolbar-row': 'summary', style: toolbarRow, children: [
+          // Miniflux's count beyond the last page; read rows stay loaded.
+          jsx('span', {
+            'data-loaded-count': 'true',
+            style: { color: T.muted, fontSize: '0.75rem', minWidth: 0, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' },
+            children: state.refreshing ? L.refreshing : L.loadedCount(count, state.remaining > 0 && !state.exhausted ? Number(state.remaining) : 0)
+          }, 'count'),
+          typeof actions.markAllRead === 'function' ? jsx(MarkAllReadControl, { state, actions }, 'mark-all') : null
+        ] }, 'summary')
+      ]
+    },
+    'toolbar'
+  )
+})
+
 const ListRegion = memo(function ListRegion({
   status, error, entries, selectedId, view, search, hasSearchDraft, remaining, exhausted, lastScannedCursor,
   loadingMore, loadMoreError, refreshing, refreshError, baseIndex, listKey, scopeGeneration, queryGeneration,
@@ -4334,7 +4398,6 @@ const ListRegion = memo(function ListRegion({
     autoRead, autoReadPaused, bulk, bulkHold, configured, showShortcuts, pending, writeErrors,
     categories, feeds, categoryId, feedId
   }
-  const toolbarRow = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '0.5rem', minWidth: 0 }
   let body
   if (state.status === 'loading' && state.entries.length === 0) {
     body = jsx(QuietLoading, { label: L.articles }, 'loading-' + JSON.stringify([state.scopeGeneration, state.queryGeneration]))
@@ -4369,43 +4432,11 @@ const ListRegion = memo(function ListRegion({
         overflow: 'hidden'
       },
       children: [
-        narrow ? jsx(NarrowFilters, { state, actions }, 'narrow-filters') : null,
-        jsxs(
-          'div',
-          {
-            'data-list-toolbar': 'true',
-            style: {
-              display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 0,
-              borderBottom: '1px solid ' + T.border,
-              padding: '0.75rem 0.75rem 0.5rem'
-            },
-            children: [
-              jsxs('div', { 'data-toolbar-row': 'search', style: { ...toolbarRow, gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: '0.25rem' }, children: [
-                typeof actions.setSearch === 'function'
-                  ? jsx(SearchBox, { value: state.search || '', onSearch: actions.setSearch, onDraft: actions.setSearchDraft }, 'search-' + state.scopeGeneration)
-                  : jsx('span', {}, 'no-search'),
-                jsx(Button, {
-                  type: 'button', variant: 'ghost', size: 'icon-xs', 'data-control': 'refresh',
-                  'aria-label': state.refreshing ? L.refreshing : L.refresh,
-                  title: state.refreshing ? L.refreshing : L.refresh,
-                  loading: Boolean(state.refreshing), onClick: actions.refresh,
-                  children: jsx(Codicon, { name: 'refresh', size: 14, spinning: Boolean(state.refreshing) })
-                }, 'refresh'),
-                jsx(MoreMenu, { state, actions }, 'more')
-              ] }, 'search'),
-              jsxs('div', { 'data-toolbar-row': 'summary', style: toolbarRow, children: [
-                // Miniflux's count beyond the last page; read rows stay loaded.
-                jsx('span', {
-                  'data-loaded-count': 'true',
-                  style: { color: T.muted, fontSize: '0.75rem', minWidth: 0, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' },
-                  children: state.refreshing ? L.refreshing : L.loadedCount(state.entries.length, state.remaining > 0 && !state.exhausted ? Number(state.remaining) : 0)
-                }, 'count'),
-                typeof actions.markAllRead === 'function' ? jsx(MarkAllReadControl, { state, actions }, 'mark-all') : null
-              ] }, 'summary')
-            ]
-          },
-          'toolbar'
-        ),
+        narrow ? jsx(NarrowFilters, { categories, feeds, categoryId, feedId, view, actions, locale: _locale }, 'narrow-filters') : null,
+        jsx(ListToolbar, {
+          count: entries.length, remaining, exhausted, refreshing, search, hasSearchDraft,
+          scopeGeneration, autoRead, bulk, bulkHold, configured, actions, locale: _locale
+        }, 'toolbar'),
         state.showShortcuts && typeof actions.toggleShortcuts === 'function' ? jsx(ShortcutsPanel, { actions }, 'shortcuts-help') : null,
         jsx(BulkNotice, { state, actions }, 'bulk-notice'),
         state.refreshError ? jsxs('div', { role: 'status', 'data-refresh-error': 'true', style: { color: T.muted, padding: '0.5rem 0.75rem', fontSize: '0.8125rem', borderBottom: '1px solid ' + T.border, ...row({ justifyContent: 'space-between' }) }, children: [
@@ -4595,12 +4626,13 @@ const ArticleRegion = memo(function ArticleRegion({
     () => parseArticleHtml(article?.content, article?.url),
     [article?.content, article?.url]
   )
-  // The same element tree for the same body: React skips reconciling up to MAX_NODES article
-  // nodes on every store update (pending writes, auto-read batches, appends) while reading.
-  const renderedBody = useMemo(
-    () => renderArticleNodes(parsedBody, { openExternal: actions.openExternal }),
-    [parsedBody, actions.openExternal]
-  )
+  // Memoize the container too: a fresh div makes React walk the entire top-level
+  // array again on every status update, even when its children are unchanged.
+  const renderedBody = useMemo(() => jsx('div', {
+    'data-article-body': 'true',
+    style: { overflowWrap: 'anywhere', minWidth: 0 },
+    children: renderArticleNodes(parsedBody, { openExternal: actions.openExternal })
+  }, 'body'), [parsedBody, actions.openExternal])
   // Every newly selected article starts at its top, including one shown at once from the
   // reader's cache (no loading state in between to collapse the old scroll position).
   useLayoutEffect(() => {
@@ -4671,15 +4703,7 @@ const ArticleRegion = memo(function ArticleRegion({
             ? jsx(SummaryPanel, { summary: articleSummary, actions }, 'summary-' + article.id)
             : null,
           jsx(Separator, {}, 'separator'),
-          jsx(
-            'div',
-            {
-              'data-article-body': 'true',
-              style: { overflowWrap: 'anywhere', minWidth: 0 },
-              children: renderedBody
-            },
-            'body'
-          )
+          renderedBody
         ]
       },
       'article'

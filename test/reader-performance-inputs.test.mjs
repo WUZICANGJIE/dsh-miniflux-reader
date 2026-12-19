@@ -5,7 +5,7 @@ import React from 'react'
 import { createReader } from '../src/client/reader.js'
 import { importReader, primitives } from './fixtures/reader.mjs'
 import { createLibrary } from './fixtures/library.mjs'
-import { article } from './fixtures/data.mjs'
+import { article, summary } from './fixtures/data.mjs'
 import { mount, settle } from './fixtures/mount.mjs'
 
 async function instrumented() {
@@ -52,10 +52,108 @@ test('summary input is released on view detachment, account generation changes a
   assert.equal(globalThis.__SUMMARY_PARSE_COUNT__, 4)
 })
 
+test('sidebar only rebuilds changed feed buttons on count refresh and selection', async t => {
+  const rendered = []
+  const I = createReader({ ...React, createElement(type, props, ...children) {
+    if (props?.['data-feed-id']) rendered.push(props['data-feed-id'])
+    return React.createElement(type, props, ...children)
+  } }, primitives).internals
+  const library = createLibrary()
+  let count = 3
+  library.fixture.on('/feeds', () => ({ feeds: [
+    { id: 1, title: 'First', category_id: 22, unread_count: count },
+    { id: 2, title: 'Second', category_id: 22, unread_count: 1 },
+    { id: 3, title: 'Orphan', category_id: 99, unread_count: 1 }
+  ] }))
+  const store = I.createReaderStore({ rest: library.rest, autoRead: 'off' })
+  t.after(() => store.dispose())
+  await store.init()
+  const actions = I.createReaderActions({ store })
+  const render = () => React.createElement(I.ReaderView, { state: store.getState(), actions })
+  const m = await mount(render())
+  t.after(() => m.unmount())
+  assert.deepEqual(rendered.splice(0).sort(), ['1', '2', '3'])
+  count = 2
+  await settle(() => store.refresh())
+  await settle(() => m.root.render(render()))
+  assert.match(m.$('[data-feed-id="1"]').textContent, /First2/)
+  assert.deepEqual(rendered.splice(0), ['1'])
+  await store.selectFeed(2)
+  await settle(() => m.root.render(render()))
+  assert.equal(m.$('[data-feed-id="2"]').getAttribute('aria-current'), 'true')
+  assert.deepEqual(rendered, ['2'])
+})
+
+test('refresh updates row dates and tooltips after a timezone change even with identical entries', async t => {
+  const previousTZ = process.env.TZ
+  t.after(() => {
+    if (previousTZ === undefined) delete process.env.TZ
+    else process.env.TZ = previousTZ
+  })
+  process.env.TZ = 'UTC'
+  let now = Date.parse('2026-05-01T00:00:00Z')
+  t.mock.method(Date, 'now', () => now)
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const lib = createLibrary({ count: 1 })
+  lib.fixture.on('/entries', () => ({
+    total: 1, entries: [summary(1000, { published_at: '2025-12-31T20:00:00Z' })], has_more: false, next_cursor: 1000
+  }))
+  const ReaderPage = createReader(React, primitives)
+  const adapter = { locale: 'en', request: lib.rest, readPreference: (key, fallback) => key === 'autoRead' ? 'off' : fallback }
+  const page = await mount(React.createElement(ReaderPage, { adapter, scope: { profile: 'A' } }))
+  t.after(async () => { await page.unmount(); ReaderPage.dispose() })
+  const date = () => {
+    const label = page.$('[data-entry-date]')
+    return [label.textContent, label.getAttribute('title')]
+  }
+  const refresh = () => settle(() => page.$('[data-control="refresh"]').click())
+  assert.deepEqual(date(), ['2025-12-31', '2025-12-31 20:00'])
+  process.env.TZ = 'Asia/Tokyo'
+  await refresh()
+  const after = date()
+  now += 61_000
+  await settle(() => t.mock.timers.tick(61_000))
+  const afterTick = date()
+  await refresh()
+  const tokyo = ['01-01', '2026-01-01 05:00']
+  assert.equal(lib.fixture.calls.filter(call => call.bare === '/entries').length, 3)
+  assert.equal(lib.writes.length, 0)
+  assert.deepEqual([after, afterTick, date()], [tokyo, tokyo, tokyo])
+})
+
+test('refresh keeps unchanged sidebar inputs but applies fresh fields and resets exposure', async t => {
+  const I = createReader(React, primitives).internals
+  const lib = createLibrary({ count: 5 })
+  const feeds = [{ id: 1, title: 'First', category_id: 22, unread_count: 3 }]
+  lib.fixture.on('/feeds', () => ({ feeds: feeds.map(feed => ({ ...feed })) }))
+  lib.fixture.on('/categories', () => ({ categories: [{ id: 22, title: 'News' }] }))
+  const store = I.createReaderStore({ rest: lib.rest, isVisible: () => true })
+  t.after(() => store.dispose())
+  await store.init()
+  const initial = store.getState()
+  assert.ok(store.noteExposed(1000))
+  await settle(() => store.refresh())
+  const same = store.getState()
+  assert.equal(store.isExposed(1000), false)
+  assert.notEqual(same.listKey, initial.listKey)
+  assert.ok(same.feeds === initial.feeds && same.categories === initial.categories)
+  feeds[0].hide_globally = true
+  lib.server.get(999).starred = true
+  await settle(() => store.refresh())
+  const changed = store.getState()
+  assert.equal(changed.feeds[0].hide_globally, true)
+  assert.equal(changed.entries[1].starred, true)
+  assert.equal(lib.fixture.calls.filter(c => c.bare === '/feeds').length, 3)
+  assert.equal(lib.writes.length, 0)
+})
+
 test('narrow menu reuses items while closed or selecting, but updates counts, collections and language', async t => {
   let menu
+  let renders = 0
+  let moreMenu
   const P = { ...primitives, Menu: props => {
-    if (props.className === 'miniflux-scope-menu') menu = props
+    if (props.className === 'miniflux-scope-menu') { menu = props; renders++ }
+    else if (props.items.some(item => item.id === 'auto-read')) moreMenu = props
     return React.createElement(primitives.Menu, props)
   } }
   const I = createReader(React, P).internals
@@ -80,6 +178,16 @@ test('narrow menu reuses items while closed or selecting, but updates counts, co
   await settle(() => m.root.render(render()))
   assert.equal(menu.items, initial)
   assert.equal(menu.selectedId, 'feed:21')
+  const before = renders
+  const toolbarMenu = moreMenu
+  assert.ok(toolbarMenu)
+  state = { ...state, pending: {}, selectedId: 103 }
+  await settle(() => m.root.render(render()))
+  assert.equal(renders, before, 'pending/selection change rebuilt the scope menu')
+  assert.ok(moreMenu === toolbarMenu, 'pending/selection change rebuilt toolbar controls')
+  state = { ...state, autoRead: 'scroll' }
+  await settle(() => m.root.render(render()))
+  assert.equal(moreMenu.selectedId, 'auto-read')
   assert.match(m.$('[data-control="narrow-scope"]').getAttribute('aria-label'), /Feed 21 · 1/)
   state = { ...state, feeds: feeds.map(feed => feed.id === 21 ? { ...feed, unread_count: 99 } : feed) }
   await settle(() => m.root.render(render()))

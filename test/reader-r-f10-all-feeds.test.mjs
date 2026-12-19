@@ -10,6 +10,8 @@ import { beforeEach, describe, it } from 'node:test'
 
 import { resetFixture } from './fixtures/reader.mjs'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { mount, settle } from './fixtures/mount.mjs'
+import { click } from './fixtures/dom.mjs'
 
 import { internals } from './fixtures/reader.mjs'
 import * as data from './fixtures/data.mjs'
@@ -92,7 +94,7 @@ describe('F-R10 clearing the scope', () => {
     assert.equal(query.get('category_id'), null)
   })
 
-  it('the All feeds control is wired to clearScope, not to selectFeed(null)', () => {
+  it('the All feeds control is wired to clearScope, not to selectFeed(null)', async t => {
     const calls = []
     const actions = new Proxy(
       {
@@ -115,31 +117,12 @@ describe('F-R10 clearing the scope', () => {
     const html = renderToStaticMarkup(element)
     assert.match(html, /All feeds/)
 
-    // Walk to the All-feeds button and fire its handler.
-    const find = node => {
-      if (!node || typeof node !== 'object') return null
-      if (Array.isArray(node)) {
-        for (const child of node) {
-          const hit = find(child)
-          if (hit) return hit
-        }
-        return null
-      }
-      if (node.props && (node.props.children === 'All feeds' || node.props['data-sidebar-item'] === 'all') && node.props.onClick) return node
-      // React.memo wraps a component function in an object; render the function it wraps.
-      const component = node.type && node.type.$$typeof === Symbol.for('react.memo') ? node.type.type : node.type
-      if (typeof component === 'function') {
-        try {
-          return find(component(node.props))
-        } catch {
-          return null
-        }
-      }
-      return node.props ? find(node.props.children) : null
-    }
-    const button = find(element)
+    // Mount through React: directly invoking memoized components bypasses their hooks.
+    const page = await mount(element)
+    t.after(() => page.unmount())
+    const button = page.$('[data-sidebar-item="all"]')
     assert.ok(button, 'the All feeds control was not found')
-    button.props.onClick()
+    await settle(() => click(button))
     assert.deepEqual(calls, ['clearScope'])
   })
 })

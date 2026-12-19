@@ -16,6 +16,42 @@ const setup = async (count = 60) => {
 const ids = store => store.getState().entries.map(e => e.id)
 const queries = library => library.fixture.calls.filter(c => c.bare === '/entries')
 
+test('append scans retained IDs at most once for deduplication, exposure and lookup', async t => {
+  const { store, library } = await setup(100)
+  t.after(() => store.dispose())
+  const first = store.getState().entries[0]
+  const id = first.id
+  let scans = 0
+  Object.defineProperty(first, 'id', { get() { scans++; return id } })
+  assert.ok(store.noteExposed(id))
+  scans = 0
+  library.fixture.on('/entries', { total: 3, entries: [summary(9975), summary(9975), summary(9974)] })
+  await store.loadMore()
+  assert.ok(store.isExposed(id))
+  assert.ok(store.noteExposed(9974))
+  assert.deepEqual(store.getState().entries.slice(25).map(e => e.id), [9975, 9974])
+  assert.ok(scans <= 1, `scanned a retained ID ${scans} times`)
+})
+
+test('read-back updates only its own row without rescanning unrelated retained IDs', async t => {
+  const { store, library } = await setup(100)
+  t.after(() => store.dispose())
+  await store.loadMore()
+  const before = store.getState().entries
+  let scans = 0
+  const id = before[0].id
+  Object.defineProperty(before[0], 'id', { get() { scans++; return id } })
+  assert.ok(store.noteExposed(9951)) // warm the index on the appended page
+  scans = 0
+  await store.openClickedEntry(9951)
+  assert.ok(store.noteExposed(9952))
+  assert.equal(before.at(-1).status, 'unread')
+  assert.equal(store.getState().entries.at(-1).status, 'read')
+  assert.equal(store.getState().article.status, 'read')
+  assert.deepEqual(library.writes.map(w => w.body.entry_ids), [[9951]])
+  assert.equal(scans, 0)
+})
+
 test('stream appends after canonical mutation shrink; cursor follows response, preserves article, coalesces requests', async () => {
   const { store, library } = await setup()
   await store.openEntry(10000)
