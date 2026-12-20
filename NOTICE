@@ -4,9 +4,34 @@ Derived from Hermes Miniflux Reader by WUZICANGJIE and contributors.
 Upstream baseline: 082e2533beddeab77060cc42c93739ae399f2e31 (0.3.3)
 
 The reader state machine, HTML sanitizer, article context construction and
-regression tests retain the upstream MIT license, reproduced in LICENSE.
+regression tests retain the upstream MIT license, reproduced below.
 Host registration, authenticated routes, native controls, conversation draft
 handoff and the Node.js backend are adapted for DeepSeek Harness.
+The DSH-specific work is licensed under MITNC-1.0 (see LICENSE).
 
 DSH runtime packages are provided by the host and are not bundled into this
 plugin. Their original licenses apply to those separately installed packages.
+
+Upstream license for the Hermes Miniflux Reader portions only:
+
+MIT License
+
+Copyright (c) 2026 WUZICANGJIE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

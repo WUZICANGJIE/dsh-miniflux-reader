@@ -12,4 +12,4 @@ dsh plugin --profile web add dsh-miniflux-reader
 
 开发：Node.js 24.9+，运行 `npm ci`、`npm test`。修改前端后运行 `npm run build`。
 
-这是纯 vibe coding 产物：代码由 AI 编写，未经完整安全审计。MIT 许可；上游署名见 [NOTICE](NOTICE)。
+这是纯 vibe coding 产物：代码由 AI 编写，未经完整安全审计。自 0.2.0 起采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)。上游代码仍按 MIT 授权，见 [NOTICE](NOTICE)。

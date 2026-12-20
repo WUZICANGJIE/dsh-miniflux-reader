@@ -1,6 +1,6 @@
 /**
  * DSH Miniflux Reader. Reader state, sanitizer and exposure tracking adapted from
- * Hermes Miniflux Reader 082e2533 (MIT; see LICENSE and NOTICE).
+ * Hermes Miniflux Reader 082e2533 (MIT; see NOTICE). DSH changes: MITNC-1.0 (see LICENSE).
  * React and UI primitives are supplied by DSH's module loader, never bundled.
  */
 import { createUI } from './ui.js'

@@ -1,5 +1,5 @@
 // List geometry only. Input ownership, sampling and writes belong to the host.
-// Copyright (c) 2026 WUZICANGJIE, MIT (see LICENSE).
+// Copyright (c) 2026 WUZICANGJIE, MITNC-1.0 (see LICENSE).
 export const ROW_HEIGHT = 88
 export const ROW_OVERSCAN = 4
 export const MAX_DOM_ROWS = 64

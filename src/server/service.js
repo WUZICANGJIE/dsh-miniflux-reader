@@ -1,6 +1,7 @@
 /**
  * Miniflux backend, ported from hermes-miniflux-reader dashboard/plugin_api.py.
- * Copyright (c) 2026 WUZICANGJIE. MIT; see LICENSE and NOTICE.
+ * Copyright (c) 2026 WUZICANGJIE. Upstream: MIT (see NOTICE).
+ * DSH changes: MITNC-1.0 (see LICENSE).
  * The host authenticates callers; this module accepts only semantic operations,
  * never a renderer-supplied origin, credential, upstream path, or model.
  */
