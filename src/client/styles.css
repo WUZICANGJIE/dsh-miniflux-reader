@@ -19,18 +19,9 @@
   [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: none; }
 }
 .mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }
-.mf-settings { box-sizing: border-box; width: 100%; max-width: 720px; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
-.mf-settings-page { max-width: 816px; padding: 28px clamp(24px, 4vw, 48px) 0; margin: 0 auto; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.mf-settings-heading { display: flex; align-items: center; gap: 8px; flex: none; padding-bottom: 24px; }
-.mf-settings h1, .mf-settings h2 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
-.mf-settings:not(.mf-settings-page) .mf-settings-heading { padding-bottom: 12px; }
-.mf-settings:not(.mf-settings-page) h2 { font-size: 16px; line-height: 24px; }
-.mf-settings h3 { margin: 0; font-size: 14px; font-weight: 500; line-height: 22px; }
-.mf-settings-back { width: 32px; height: 32px; padding: 0; margin-left: -8px; flex: none; }
-.mf-settings-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.mf-settings-form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
+.mf-settings h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
 .mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-.mf-settings-page .mf-settings-body { overflow-y: auto; min-height: 0; flex: 0 1 auto; }
 .mf-settings-group, .mf-settings-fields { min-width: 0; }
 .mf-settings .mf-settings-refresh { height: 28px; padding: 0 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .mf-settings details { padding-top: 6px; }
@@ -58,17 +49,19 @@
 .mf-settings p + p { margin-top: 4px; }
 .mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }
 .mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); padding: 12px; }
-.mf-settings-result { min-width: 0; font-size: 12px; line-height: 18px; }
+.mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
 .mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }
 .mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
 .mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
 .mf-settings-diff dt { font-weight: 500; }
 .mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }
-.mf-settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); background: transparent; }
+.mf-settings-actions { padding-top: 16px; }
 .mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.mf-settings-action-buttons { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; width: 100%; }
+.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.mf-settings-discard { margin-inline-start: auto; }
 .mf-settings .mf-settings-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
 @media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }
 .mf-settings-confirm { max-width: 440px; }
-[data-platform=darwin] .mf-settings-page { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }
-@media (max-width: 767px) { .mf-settings-page { padding: 16px 20px 0; } .mf-settings-heading { padding-bottom: 20px; } .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; } .mf-settings-back { width: 44px; } .mf-settings-actions { align-items: stretch; flex-direction: column; } .mf-settings-action-buttons { grid-template-columns: auto minmax(0, 1fr); } .mf-settings-discard { grid-column: 1 / -1; justify-self: end; } }
+@media (max-width: 767px) {
+  .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }
+}

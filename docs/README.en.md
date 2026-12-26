@@ -16,8 +16,8 @@ Restart DSH and reload the page.
 
 ## Get started
 
-1. Open **Miniflux → Settings** in the sidebar. Enter the server URL and Miniflux API token, then click **Save and test**.
-2. Open an article. Read status and stars sync with Miniflux. Starring requires Miniflux 2.3.2 or later.
+1. Open **Plugins → Miniflux Reader → Settings**. Enter the server URL and Miniflux API token, then click **Save and test**.
+2. Select **Miniflux** in the sidebar and open an article. Read status and stars sync with Miniflux. Starring requires Miniflux 2.3.2 or later.
 3. Click **Summarize** for a summary, or **Discuss** to open an editable draft in a new chat. Longer articles are clipped to the first 6,000 characters. **You decide when to send it.**
 
 ## Who sees the article?

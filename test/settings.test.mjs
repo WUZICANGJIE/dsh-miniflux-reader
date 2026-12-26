@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
 import { createSettingsPage, modelKey } from '../src/client/settings.js'
 import { createSettingsMemory, createSettingsHost } from '../src/client/settings-host.js'
@@ -33,7 +34,7 @@ async function fixture(t, options = {}) {
   const verified = []
   const calls = [], mutations = [], listeners = new Set(), updates = new Set()
   let value = { baseUrl: 'https://saved.test', apiKeyEnv: 'FIXTURE_KEY', summaryMode: 'default', summaryModel: null, ...options.value }
-  let snapshot = { status: 'ready', value, writable: true, revision: 2 }
+  let snapshot = { status: 'ready', value, writable: options.writable ?? true, revision: 2 }
   const state = { accepted: true, keyFailure: false, connectionFailure: false, catalog: catalog(), ...options }
   const form = { getSnapshot: () => snapshot, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
     mutate: async (ops, revision) => {
@@ -63,9 +64,9 @@ async function fixture(t, options = {}) {
   const host = { models: async () => state.catalogLoader ? state.catalogLoader() : state.catalog,
     credential: async ref => state.credentialLoader ? state.credentialLoader(ref) : ({ configured: state.credentialConfigured ?? credentials.has(ref), writable: true }),
     subscribe: fn => { updates.add(fn); return () => updates.delete(fn) } }
-  const memory = createSettingsMemory(), generation = {}, cache = memory.forConnection(generation, 'fixture', () => true)
-  const props = { api, host, forms: { get: () => form }, current: () => true, memory: cache, standalone: true,
-    onBack: () => { calls.push('back') }, storeCredential: async (ref, token) => {
+  const memory = createSettingsMemory(), generation = {}, cache = memory.forConnection(generation, () => true)
+  const props = { api, host, forms: { get: () => form }, current: () => true, memory: cache,
+    storeCredential: async (ref, token) => {
       calls.push(['key', ref, token])
       if (state.onKey) await state.onKey()
       if (state.keyFailure) throw new Error('secret backend details')
@@ -105,6 +106,36 @@ async function fixture(t, options = {}) {
     render: async changes => { Object.assign(props, changes); await act(async () => root.render(h(Settings, props))) },
   }
 }
+
+test('bundle settings use the full detail column without a second page header or scroll area', async t => {
+  const style = document.createElement('style')
+  style.textContent = await readFile(new URL('../src/client/styles.css', import.meta.url), 'utf8')
+  document.head.append(style)
+  t.after(() => style.remove())
+  const f = await fixture(t)
+  const section = f.node().querySelector('[data-miniflux-settings]')
+  const layout = window.getComputedStyle(section)
+  assert.equal(layout.width, '100%')
+  assert.ok(!layout.maxWidth || layout.maxWidth === 'none', layout.maxWidth)
+  assert.ok(!section.querySelector('header'))
+  assert.deepEqual([...section.querySelectorAll('h2')].map(node => node.textContent), ['Miniflux connection', 'Article summaries'])
+  assert.notEqual(window.getComputedStyle(section.querySelector('.mf-settings-body')).overflowY, 'auto')
+  await f.render({ api: { request: async () => { throw new Error('Unavailable') } } })
+  assert.ok(!f.node().querySelector('.mf-settings-page'))
+  assert.ok(f.node().querySelector('[role=alert] button'))
+})
+
+test('read-only bundle settings show the saved configuration but cannot edit it or the token', async t => {
+  const f = await fixture(t, { writable: false })
+  assert.match(f.node().textContent, /read-only/)
+  assert.equal(f.input('baseUrl').value, 'https://saved.test')
+  assert.equal(f.input('apiKeyEnv').value, 'FIXTURE_KEY')
+  assert.equal(f.input('token').value, '')
+  for (const name of ['baseUrl', 'apiKeyEnv', 'token', 'summaryModel']) assert.equal(f.input(name).disabled, true)
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.ok(!f.calls.some(Array.isArray))
+})
 
 test('native snapshot supplies both values and revision; picking a model never overwrites stale configuration fields', async t => {
   const f = await fixture(t)
@@ -191,13 +222,13 @@ test('credential failure and connection failure distinguish already-saved settin
   assert.equal(f.memory.dirty(), false)
 })
 
-test('return/discard is confirmed; host unmount restores the draft in memory, and locale changes preserve edits', async t => {
+test('discard is confirmed; host unmount restores the draft in memory, and locale changes preserve edits', async t => {
   const f = await fixture(t)
   await f.type('token', 'unsaved-memory-token')
-  await f.click('Back to reader')
+  await f.click('Discard changes')
   assert(f.node().querySelector('[role=dialog]'))
   await f.click('Continue editing')
-  assert(!f.calls.includes('back'))
+  assert.equal(f.input('token').value, 'unsaved-memory-token')
   await f.unmount(); await f.mount()
   assert.equal(f.input('token').value, 'unsaved-memory-token')
   assert.match(f.node().textContent, /Unsaved draft restored/)
@@ -334,12 +365,13 @@ test('a slow connection test does not lock a reopened editor or erase its new dr
   assert.equal(f.cache.get('fixture').draft.baseUrl, 'https://new-draft.test')
 })
 
-test('draft memory is isolated by host generation and surface; the native catalog adapter uses no session creation', async () => {
+test('bundle drafts are isolated by host generation and namespace; the native catalog adapter uses no session creation', async () => {
   const memory = createSettingsMemory(), a = {}, b = {}
-  const first = memory.forConnection(a, 'reader', () => true)
+  const first = memory.forConnection(a, () => true)
   first.set('fixture', { token: 'memory-only' })
-  assert.equal(memory.forConnection(a, 'native', () => true).get('fixture'), undefined)
-  assert.equal(memory.forConnection(b, 'reader', () => true).get('fixture'), undefined)
+  assert.equal(memory.forConnection(a, () => true).get('fixture').token, 'memory-only')
+  assert.equal(first.get('other'), undefined)
+  assert.equal(memory.forConnection(b, () => true).get('fixture'), undefined)
   first.set('fixture', { token: 'late-old-value' })
   assert.equal(memory.dirty(), false)
   let connected = true
@@ -530,7 +562,7 @@ test('a new settings owner cannot render the old form, recover its token or acti
   const metadata = Promise.withResolvers()
   const forms = f.props.forms
   await f.render({ api: { request: () => metadata.promise }, current: () => owner === 'second',
-    memory: f.memory.forConnection({}, 'fixture', () => owner === 'second'),
+    memory: f.memory.forConnection({}, () => owner === 'second'),
     forms: { get: ns => { assert.equal(ns, 'second'); return forms.get(ns) } } })
   assert.equal(f.input('token'), null)
   await act(async () => metadata.resolve({ namespace: 'second', baseUrl: 'https://saved.test' }))

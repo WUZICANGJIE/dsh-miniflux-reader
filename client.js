@@ -5266,7 +5266,6 @@
   var settingsCopy = {
     en: {
       title: "Miniflux settings",
-      back: "Back to reader",
       connection: "Miniflux connection",
       baseUrl: "Server address",
       apiKeyEnv: "Credential reference",
@@ -5339,7 +5338,6 @@
     },
     zh: {
       title: "Miniflux \u8BBE\u7F6E",
-      back: "\u8FD4\u56DE\u9605\u8BFB\u5668",
       connection: "Miniflux \u8FDE\u63A5",
       baseUrl: "\u670D\u52A1\u5668\u5730\u5740",
       apiKeyEnv: "\u51ED\u636E\u540D\u79F0",
@@ -5515,7 +5513,7 @@
         )
       });
     }
-    function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, onBack, standalone }) {
+    function Editor({ info, form, api, host, storeCredential, current, memory, labels: L }) {
       const snapshot = useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot());
       const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
         base: settingsValue(snapshot.value),
@@ -5532,7 +5530,7 @@
       const [busy, setBusy] = useState("");
       const [errors, setErrors] = useState({});
       const [notice, setNotice] = useState(() => memory?.get(info.namespace) ? "restored" : "");
-      const [confirm, setConfirm] = useState("");
+      const [confirm, setConfirm] = useState(false);
       const [result, setResult] = useState(() => editor.saveResult || null);
       const [refresh, setRefresh] = useState(0);
       const [catalog, setCatalog] = useState({ status: "loading" });
@@ -5623,7 +5621,7 @@
         setErrors({});
         setNotice("");
         setResult(null);
-        setConfirm("");
+        setConfirm(false);
       };
       const rebase = () => {
         const next = form.getSnapshot(), base = settingsValue(next.value), previous = editorRef.current;
@@ -5830,17 +5828,7 @@
       const resultError = ["keyFailed", "destinationUnconfirmed"].includes(result?.key) || result?.connection && !["connected", "testing"].includes(result.connection);
       return h(
         "section",
-        { ref: section, className: `mf-settings${standalone ? " mf-settings-page" : ""}`, "data-miniflux-settings": true },
-        h(
-          "header",
-          { className: "mf-settings-heading" },
-          onBack && button(
-            h(React.Fragment, null, P.IconChevronLeftOutlineRegular && h(P.IconChevronLeftOutlineRegular, { size: 20, "aria-hidden": true }), h("span", { className: "mf-settings-sr-only" }, L.back)),
-            () => dirty ? setConfirm("back") : onBack(),
-            { className: "mf-settings-back", title: L.back }
-          ),
-          h(standalone ? "h1" : "h2", null, L.title)
-        ),
+        { ref: section, className: "mf-settings", "aria-label": L.title, "data-miniflux-settings": true },
         h(
           "form",
           { noValidate: true, onSubmit: save, className: "mf-settings-form" },
@@ -5858,14 +5846,14 @@
                 h("dt", null, L[name]),
                 h("dd", null, L.latest, ": ", display(settingsValue(snapshot.value)[name], name), h("br"), L.mine, ": ", display(editor.draft[name], name))
               ))),
-              button(L.reload, () => setConfirm("reload")),
+              button(L.reload, () => setConfirm(true)),
               button(L.rebase, rebase)
             ),
             notice && notice !== "conflict" && h("p", { role: ["restored", "connectionChanged"].includes(notice) ? "status" : "alert", className: "mf-settings-notice" }, L[notice]),
             h(
               "section",
               { className: "mf-settings-group", "aria-labelledby": `${prefix}-connection` },
-              h("h3", { id: `${prefix}-connection` }, L.connection),
+              h("h2", { id: `${prefix}-connection` }, L.connection),
               h(
                 "div",
                 { className: "mf-settings-fields" },
@@ -5900,7 +5888,7 @@
             h(
               "section",
               { className: "mf-settings-group", "aria-labelledby": `${prefix}-summary` },
-              h("h3", { id: `${prefix}-summary` }, L.summary),
+              h("h2", { id: `${prefix}-summary` }, L.summary),
               h(
                 "div",
                 { className: "mf-settings-fields" },
@@ -5953,22 +5941,18 @@
                   result.connection && h("p", null, result.connection === "connected" ? "\u2713 " : "", L[result.connection], result.target && h("span", { className: "mf-settings-target" }, result.target))
                 ) : dirty && h("span", { className: "mf-settings-dirty" }, L.dirty)
               ),
-              dirty && button(L.discard, () => setConfirm("discard"), { className: "mf-settings-discard" })
+              dirty && button(L.discard, () => setConfirm(true), { className: "mf-settings-discard" })
             )
           )
         ),
         h(P.Modal, {
-          open: !!confirm,
-          onClose: () => setConfirm(""),
+          open: confirm,
+          onClose: () => setConfirm(false),
           title: L.discardTitle,
           closeLabel: L.close,
           description: L.discardHelp,
           className: "mf-settings-confirm",
-          footer: h(React.Fragment, null, button(L.keepEditing, () => setConfirm(""), { variant: "outline" }), button(L.discard, () => {
-            const goBack = confirm === "back";
-            reset();
-            if (goBack) onBack();
-          }, { variant: "primary" }))
+          footer: h(React.Fragment, null, button(L.keepEditing, () => setConfirm(false), { variant: "outline" }), button(L.discard, reset, { variant: "primary" }))
         })
       );
     }
@@ -5985,15 +5969,10 @@
           active = false;
         };
       }, [pending]);
-      if (snapshot.status === "loading" || pending) return h(
-        "div",
-        { className: "mf-settings" },
-        h("p", { role: "status" }, pending ? props.labels.saving : props.labels.loading),
-        props.onBack && h(P.Button, { onClick: props.onBack }, props.labels.back)
-      );
+      if (snapshot.status === "loading" || pending) return h("div", { className: "mf-settings" }, h("p", { role: "status" }, pending ? props.labels.saving : props.labels.loading));
       return h(Editor, { ...props, info, form });
     }
-    return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = "en", onBack, standalone = false }) {
+    return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = "en" }) {
       const L = settingsCopy[locale.startsWith("zh") ? "zh" : "en"];
       const [state, setState] = useState({});
       const [version, setVersion] = useState(0);
@@ -6011,12 +5990,11 @@
       }, [api, version]);
       if (state.api !== api || !current() || !state.info) return h(
         "div",
-        { className: "mf-settings mf-settings-page", role: state.error ? "alert" : "status" },
+        { className: "mf-settings", role: state.error ? "alert" : "status" },
         h("p", null, state.error ? L.loadError : L.loading),
-        state.error && h(P.Button, { variant: "outline", onClick: () => setVersion((n) => n + 1) }, L.retry),
-        onBack && h(P.Button, { variant: "ghost", onClick: onBack }, L.back)
+        state.error && h(P.Button, { variant: "outline", onClick: () => setVersion((n) => n + 1) }, L.retry)
       );
-      return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L, onBack, standalone });
+      return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L });
     };
   }
 
@@ -6069,26 +6047,26 @@
       dirty() {
         return entries.size > 0;
       },
-      forConnection(next, surface, current) {
+      forConnection(next, current) {
         if (generation !== next) {
           entries.clear();
           operations.clear();
           generation = next;
         }
         return {
-          get: (ns) => current() && generation === next ? entries.get(`${surface}:${ns}`) : void 0,
-          pending: (ns) => current() && generation === next ? operations.get(`${surface}:${ns}`) : void 0,
+          get: (ns) => current() && generation === next ? entries.get(ns) : void 0,
+          pending: (ns) => current() && generation === next ? operations.get(ns) : void 0,
           begin(ns, operation) {
-            if (current() && generation === next) operations.set(`${surface}:${ns}`, operation);
+            if (current() && generation === next) operations.set(ns, operation);
           },
           finish(ns, operation) {
-            if (current() && generation === next && operations.get(`${surface}:${ns}`) === operation) operations.delete(`${surface}:${ns}`);
+            if (current() && generation === next && operations.get(ns) === operation) operations.delete(ns);
           },
           set(ns, value) {
-            if (current() && generation === next) entries.set(`${surface}:${ns}`, value);
+            if (current() && generation === next) entries.set(ns, value);
           },
           delete(ns) {
-            if (current() && generation === next) entries.delete(`${surface}:${ns}`);
+            if (current() && generation === next) entries.delete(ns);
           }
         };
       }
@@ -6096,11 +6074,12 @@
   }
 
   // src/client/styles.css
-  var styles_default = '[data-plugin="dsh-miniflux-reader"] {\n  width: 100%; min-width: 0; overflow: hidden;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font-size: 14px; line-height: 1.5;\n}\n[data-plugin="dsh-miniflux-reader"] [data-selectable-text],\n[data-plugin="dsh-miniflux-reader"] [data-article-body] { user-select: text; }\n[data-plugin="dsh-miniflux-reader"] :focus-visible {\n  outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px;\n}\n[data-plugin="dsh-miniflux-reader"] [data-region] { min-height: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-region="list"] { overscroll-behavior: contain; }\n[data-plugin="dsh-miniflux-reader"] [data-region="article"] { scrollbar-gutter: stable; }\n[data-plugin="dsh-miniflux-reader"] input { color: inherit; font: inherit; }\n[data-plugin="dsh-miniflux-reader"] .miniflux-scope-menu { max-width: 100%; min-width: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: miniflux-reader-spin 1s linear infinite; }\n@keyframes miniflux-reader-spin { to { transform: rotate(360deg); } }\n@media (prefers-reduced-motion: reduce) {\n  [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: none; }\n}\n.mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }\n.mf-settings { box-sizing: border-box; width: 100%; max-width: 720px; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }\n.mf-settings-page { max-width: 816px; padding: 28px clamp(24px, 4vw, 48px) 0; margin: 0 auto; height: 100%; display: flex; flex-direction: column; overflow: hidden; }\n.mf-settings-heading { display: flex; align-items: center; gap: 8px; flex: none; padding-bottom: 24px; }\n.mf-settings h1, .mf-settings h2 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }\n.mf-settings:not(.mf-settings-page) .mf-settings-heading { padding-bottom: 12px; }\n.mf-settings:not(.mf-settings-page) h2 { font-size: 16px; line-height: 24px; }\n.mf-settings h3 { margin: 0; font-size: 14px; font-weight: 500; line-height: 22px; }\n.mf-settings-back { width: 32px; height: 32px; padding: 0; margin-left: -8px; flex: none; }\n.mf-settings-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.mf-settings-form { display: flex; flex-direction: column; min-height: 0; flex: 1; }\n.mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }\n.mf-settings-page .mf-settings-body { overflow-y: auto; min-height: 0; flex: 0 1 auto; }\n.mf-settings-group, .mf-settings-fields { min-width: 0; }\n.mf-settings .mf-settings-refresh { height: 28px; padding: 0 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }\n.mf-settings details { padding-top: 6px; }\n.mf-settings summary { cursor: pointer; width: fit-content; color: var(--dsw-alias-label-secondary); padding: 6px 0; font-size: 12px; line-height: 18px; min-height: 30px; box-sizing: border-box; }\n.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 12px 0; }\n.mf-settings-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }\n.mf-settings-field label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }\n.mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }\n.mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; background: var(--dsw-alias-bg-layer-3); }\n.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; font: inherit; font-size: 13px; line-height: 1.5; }\n.mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }\n.mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }\n.mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }\n.mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; justify-content: space-between; gap: 12px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: inherit; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; }\n.mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }\n/* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */\n.mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }\n.mf-settings-model-menu [data-model-provider] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }\n.mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }\n.mf-settings p + p { margin-top: 4px; }\n.mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }\n.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); padding: 12px; }\n.mf-settings-result { min-width: 0; font-size: 12px; line-height: 18px; }\n.mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }\n.mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }\n.mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }\n.mf-settings-diff dt { font-weight: 500; }\n.mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); background: transparent; }\n.mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-action-buttons { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; width: 100%; }\n.mf-settings .mf-settings-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }\n@media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }\n.mf-settings-confirm { max-width: 440px; }\n[data-platform=darwin] .mf-settings-page { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }\n@media (max-width: 767px) { .mf-settings-page { padding: 16px 20px 0; } .mf-settings-heading { padding-bottom: 20px; } .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; } .mf-settings-back { width: 44px; } .mf-settings-actions { align-items: stretch; flex-direction: column; } .mf-settings-action-buttons { grid-template-columns: auto minmax(0, 1fr); } .mf-settings-discard { grid-column: 1 / -1; justify-self: end; } }\n';
+  var styles_default = '[data-plugin="dsh-miniflux-reader"] {\n  width: 100%; min-width: 0; overflow: hidden;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font-size: 14px; line-height: 1.5;\n}\n[data-plugin="dsh-miniflux-reader"] [data-selectable-text],\n[data-plugin="dsh-miniflux-reader"] [data-article-body] { user-select: text; }\n[data-plugin="dsh-miniflux-reader"] :focus-visible {\n  outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px;\n}\n[data-plugin="dsh-miniflux-reader"] [data-region] { min-height: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-region="list"] { overscroll-behavior: contain; }\n[data-plugin="dsh-miniflux-reader"] [data-region="article"] { scrollbar-gutter: stable; }\n[data-plugin="dsh-miniflux-reader"] input { color: inherit; font: inherit; }\n[data-plugin="dsh-miniflux-reader"] .miniflux-scope-menu { max-width: 100%; min-width: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: miniflux-reader-spin 1s linear infinite; }\n@keyframes miniflux-reader-spin { to { transform: rotate(360deg); } }\n@media (prefers-reduced-motion: reduce) {\n  [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: none; }\n}\n.mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }\n.mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }\n.mf-settings h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }\n.mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }\n.mf-settings-group, .mf-settings-fields { min-width: 0; }\n.mf-settings .mf-settings-refresh { height: 28px; padding: 0 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }\n.mf-settings details { padding-top: 6px; }\n.mf-settings summary { cursor: pointer; width: fit-content; color: var(--dsw-alias-label-secondary); padding: 6px 0; font-size: 12px; line-height: 18px; min-height: 30px; box-sizing: border-box; }\n.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 12px 0; }\n.mf-settings-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }\n.mf-settings-field label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }\n.mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }\n.mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; background: var(--dsw-alias-bg-layer-3); }\n.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; font: inherit; font-size: 13px; line-height: 1.5; }\n.mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }\n.mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }\n.mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }\n.mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; justify-content: space-between; gap: 12px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: inherit; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; }\n.mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }\n/* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */\n.mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }\n.mf-settings-model-menu [data-model-provider] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }\n.mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }\n.mf-settings p + p { margin-top: 4px; }\n.mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }\n.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); padding: 12px; }\n.mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }\n.mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }\n.mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }\n.mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }\n.mf-settings-diff dt { font-weight: 500; }\n.mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-actions { padding-top: 16px; }\n.mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }\n.mf-settings-discard { margin-inline-start: auto; }\n.mf-settings .mf-settings-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }\n@media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }\n.mf-settings-confirm { max-width: 440px; }\n@media (max-width: 767px) {\n  .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }\n}\n';
 
   // src/client/index.js
+  var BUNDLE = "dsh-miniflux-reader";
   window.__ModuleLoader__.load({
-    id: "dsh-miniflux-reader",
+    id: BUNDLE,
     factory(require2) {
       const React = require2("react");
       const P = require2("@deepseek-ai/dsh-client-ui-primitives");
@@ -6161,6 +6140,7 @@
             };
           }, "miniflux-reader: styles");
           function Page() {
+            const [settingsHint, setSettingsHint] = React.useState("");
             const selectedAccount = React.useSyncExternalStore(subscribeAccount, readAccount);
             const generation = React.useSyncExternalStore(
               (callback) => ctx.connection.generation.subscribe(callback),
@@ -6169,7 +6149,14 @@
             const current = React.useCallback(() => !disposed && !!generation && ctx.connection.generation.getSnapshot() === generation && account.epoch === selectedAccount.epoch, [generation, selectedAccount.epoch]);
             const adapter = React.useMemo(() => ({
               ...createAdapter({ current, scope: selectedAccount.id, onScopeChange: changeAccount }),
-              openSettings: () => ctx.layout.selectPanel("miniflux-reader-settings")
+              openSettings() {
+                try {
+                  const navigation = ctx.get("pluginNavigation");
+                  if (typeof navigation?.openBundle === "function") return navigation.openBundle(BUNDLE);
+                } catch {
+                }
+                setSettingsHint(ctx.locale.getSnapshot().active.startsWith("zh") ? "\u8BF7\u6253\u5F00\u300C\u63D2\u4EF6 \u2192 Miniflux \u9605\u8BFB\u5668 \u2192 \u8BBE\u7F6E\u300D\u3002" : "Open Plugins \u2192 Miniflux Reader \u2192 Settings.");
+              }
             }), [current]);
             const discuss = React.useMemo(() => createDiscuss(ctx, { isScopeCurrent: current }), [current]);
             const scope = React.useMemo(() => ({ connectionId: `dsh:${generation?.id ?? "disconnected"}:${selectedAccount.epoch}`, profile: selectedAccount.id || "default" }), [generation, selectedAccount]);
@@ -6182,15 +6169,20 @@
               return () => clearInterval(timer);
             }, [adapter, generation]);
             if (!generation) return h("div", { className: "mf-connection", role: "status" }, "Connecting\u2026");
-            return h(ReaderPage, { adapter, scope, discuss });
+            return h(
+              React.Fragment,
+              null,
+              h(ReaderPage, { adapter, scope, discuss }),
+              settingsHint && h(P.Toast, { text: settingsHint, onDone: () => setSettingsHint("") })
+            );
           }
-          function Settings({ standalone = false, surface = "native" }) {
+          function Settings() {
             const generation = React.useSyncExternalStore((callback) => ctx.connection.generation.subscribe(callback), () => ctx.connection.generation.getSnapshot());
             const locale = React.useSyncExternalStore((callback) => ctx.locale.subscribe(callback), () => ctx.locale.getSnapshot());
             const current = React.useCallback(() => !disposed && !!generation && ctx.connection.generation.getSnapshot() === generation, [generation]);
             const api = React.useMemo(() => createAdapter({ current, onScopeChange: changeAccount }), [current]);
             const host = React.useMemo(() => createSettingsHost(ctx, current), [current]);
-            const memory = React.useMemo(() => settingsMemory.forConnection(generation, surface, current), [generation, surface, current]);
+            const memory = React.useMemo(() => settingsMemory.forConnection(generation, current), [generation, current]);
             const storeCredential = async (ref, value) => {
               if (!current()) throw new Error("The reader connection changed.");
               const result = await ctx.remote.credentials.set(ref, value);
@@ -6205,16 +6197,11 @@
               current,
               forms: ctx.configForms,
               storeCredential,
-              locale: locale.active,
-              standalone,
-              onBack: standalone ? () => ctx.layout.selectPanel(PANEL) : void 0
+              locale: locale.active
             });
           }
           ctx.effect(() => ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL }, Page)), "miniflux-reader: page");
-          ctx.effect(() => ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: "miniflux-reader-settings" }, () => h(Settings, { standalone: true, surface: "reader" }))), "miniflux-reader: settings page");
-          ctx.effect(() => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: PANEL, order: 80, label: () => "Miniflux" }, Settings)), "miniflux-reader: native settings");
-          ctx.effect(() => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: PANEL }, Icon)), "miniflux-reader: settings icon");
-          ctx.effect(() => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: "dsh-miniflux-reader" }, () => h(Settings, { surface: "plugins" }))), "miniflux-reader: plugin settings");
+          ctx.effect(() => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: BUNDLE }, Settings)), "miniflux-reader: plugin settings");
           ctx.effect(() => ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL, order: 25, label: () => "Miniflux" }, Icon)), "miniflux-reader: navigation");
         }
       };

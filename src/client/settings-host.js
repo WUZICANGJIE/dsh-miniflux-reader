@@ -35,15 +35,15 @@ export function createSettingsMemory() {
   return {
     clear() { entries.clear(); operations.clear(); generation = undefined },
     dirty() { return entries.size > 0 },
-    forConnection(next, surface, current) {
+    forConnection(next, current) {
       if (generation !== next) { entries.clear(); operations.clear(); generation = next }
       return {
-        get: ns => current() && generation === next ? entries.get(`${surface}:${ns}`) : undefined,
-        pending: ns => current() && generation === next ? operations.get(`${surface}:${ns}`) : undefined,
-        begin(ns, operation) { if (current() && generation === next) operations.set(`${surface}:${ns}`, operation) },
-        finish(ns, operation) { if (current() && generation === next && operations.get(`${surface}:${ns}`) === operation) operations.delete(`${surface}:${ns}`) },
-        set(ns, value) { if (current() && generation === next) entries.set(`${surface}:${ns}`, value) },
-        delete(ns) { if (current() && generation === next) entries.delete(`${surface}:${ns}`) },
+        get: ns => current() && generation === next ? entries.get(ns) : undefined,
+        pending: ns => current() && generation === next ? operations.get(ns) : undefined,
+        begin(ns, operation) { if (current() && generation === next) operations.set(ns, operation) },
+        finish(ns, operation) { if (current() && generation === next && operations.get(ns) === operation) operations.delete(ns) },
+        set(ns, value) { if (current() && generation === next) entries.set(ns, value) },
+        delete(ns) { if (current() && generation === next) entries.delete(ns) },
       }
     },
   }

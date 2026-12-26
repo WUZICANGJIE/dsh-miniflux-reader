@@ -1,6 +1,6 @@
 export const settingsCopy = {
   en: {
-    title: 'Miniflux settings', back: 'Back to reader', connection: 'Miniflux connection',
+    title: 'Miniflux settings', connection: 'Miniflux connection',
     baseUrl: 'Server address', apiKeyEnv: 'Credential reference', token: 'Miniflux API token', advanced: 'Advanced connection options',
     tokenHelp: 'Leave blank to keep the saved token', tokenPlaceholder: 'Enter API token',
     savedKey: 'Token saved', missingKey: 'No token saved', checkingKey: 'Checking token status…', unknownKey: 'Token status unavailable',
@@ -37,7 +37,7 @@ export const settingsCopy = {
     retry: 'Retry', loadError: 'Could not load settings.', close: 'Close',
   },
   zh: {
-    title: 'Miniflux 设置', back: '返回阅读器', connection: 'Miniflux 连接',
+    title: 'Miniflux 设置', connection: 'Miniflux 连接',
     baseUrl: '服务器地址', apiKeyEnv: '凭据名称', token: 'Miniflux API 令牌', advanced: '高级连接选项',
     tokenHelp: '留空保留已保存的令牌', tokenPlaceholder: '输入 API 令牌',
     savedKey: '令牌已保存', missingKey: '尚未保存令牌', checkingKey: '正在检查令牌状态…', unknownKey: '无法读取令牌状态',

@@ -63,7 +63,7 @@ export function createSettingsPage(React, P) {
         } }, h('span', { className: 'mf-settings-model-value', title: label }, label),
         P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true })) })
   }
-  function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, onBack, standalone }) {
+  function Editor({ info, form, api, host, storeCredential, current, memory, labels: L }) {
     const snapshot = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot())
     // Values and their revision MUST come from the same accepted native snapshot.
     const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
@@ -78,7 +78,7 @@ export function createSettingsPage(React, P) {
     const [busy, setBusy] = useState('')
     const [errors, setErrors] = useState({})
     const [notice, setNotice] = useState(() => memory?.get(info.namespace) ? 'restored' : '')
-    const [confirm, setConfirm] = useState('')
+    const [confirm, setConfirm] = useState(false)
     const [result, setResult] = useState(() => editor.saveResult || null)
     const [refresh, setRefresh] = useState(0)
     const [catalog, setCatalog] = useState({ status: 'loading' })
@@ -145,7 +145,7 @@ export function createSettingsPage(React, P) {
       const next = form.getSnapshot()
       const value = settingsValue(next.value)
       update({ base: value, draft: value, revision: next.revision, token: '' })
-      setErrors({}); setNotice(''); setResult(null); setConfirm('')
+      setErrors({}); setNotice(''); setResult(null); setConfirm(false)
     }
     const rebase = () => {
       const next = form.getSnapshot(), base = settingsValue(next.value), previous = editorRef.current
@@ -316,11 +316,7 @@ export function createSettingsPage(React, P) {
       : groups.find(group => group.id === editor.draft.summaryModel?.provider)?.models.find(model => model.id === editor.draft.summaryModel?.model)?.name || modelName(editor.draft.summaryModel)
     if (selectedMissing) modelItems.push(choice(selected, `${selectedLabel} (${catalog.status === 'loading' ? L.modelLoading : catalog.status === 'error' ? L.modelError : L.unavailable})`, true))
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
-    return h('section', { ref: section, className: `mf-settings${standalone ? ' mf-settings-page' : ''}`, 'data-miniflux-settings': true },
-      h('header', { className: 'mf-settings-heading' },
-        onBack && button(h(React.Fragment, null, P.IconChevronLeftOutlineRegular && h(P.IconChevronLeftOutlineRegular, { size: 20, 'aria-hidden': true }), h('span', { className: 'mf-settings-sr-only' }, L.back)),
-          () => dirty ? setConfirm('back') : onBack(), { className: 'mf-settings-back', title: L.back }),
-        h(standalone ? 'h1' : 'h2', null, L.title)),
+    return h('section', { ref: section, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
         h('div', { className: 'mf-settings-body' },
           !writable && h('p', { role: 'status', className: 'mf-settings-notice' }, L.readOnly),
@@ -328,9 +324,9 @@ export function createSettingsPage(React, P) {
             h('p', null, L.conflict),
             h('dl', { className: 'mf-settings-diff' }, changed(editor.base, settingsValue(snapshot.value)).map(name => h(React.Fragment, { key: name },
               h('dt', null, L[name]), h('dd', null, L.latest, ': ', display(settingsValue(snapshot.value)[name], name), h('br'), L.mine, ': ', display(editor.draft[name], name))))),
-            button(L.reload, () => setConfirm('reload')), button(L.rebase, rebase)),
+            button(L.reload, () => setConfirm(true)), button(L.rebase, rebase)),
           notice && notice !== 'conflict' && h('p', { role: ['restored', 'connectionChanged'].includes(notice) ? 'status' : 'alert', className: 'mf-settings-notice' }, L[notice]),
-          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-connection` }, h('h3', { id: `${prefix}-connection` }, L.connection),
+          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-connection` }, h('h2', { id: `${prefix}-connection` }, L.connection),
             h('div', { className: 'mf-settings-fields' },
               input('baseUrl', { type: 'url', placeholder: info.baseUrl || 'https://miniflux.example.org', maxLength: 2048, autoComplete: 'url' }),
               field(L.token, 'token', h(P.Input, { ...attrs('token'), className: 'mf-settings-input', type: 'password', value: editor.token,
@@ -340,7 +336,7 @@ export function createSettingsPage(React, P) {
               legacy && h('p', null, L.legacy),
               h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
                 prepareKey && h('p', null, L.newRefHelp)))),
-          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-summary` }, h('h3', { id: `${prefix}-summary` }, L.summary),
+          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-summary` }, h('h2', { id: `${prefix}-summary` }, L.summary),
             h('div', { className: 'mf-settings-fields' },
               field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items: modelItems, value: selected, label: selectedLabel, disabled: !!busy || !writable,
                 onChange: value => {
@@ -365,10 +361,10 @@ export function createSettingsPage(React, P) {
                 result.connection !== 'connected' && result.key && h('p', null, result.key === 'keySaved' ? '✓ ' : '⚠ ', L[result.key], result.ref && ' ' + result.ref),
                 result.connection && h('p', null, result.connection === 'connected' ? '✓ ' : '', L[result.connection], result.target && h('span', { className: 'mf-settings-target' }, result.target)))
                 : dirty && h('span', { className: 'mf-settings-dirty' }, L.dirty)),
-            dirty && button(L.discard, () => setConfirm('discard'), { className: 'mf-settings-discard' })))),
-      h(P.Modal, { open: !!confirm, onClose: () => setConfirm(''), title: L.discardTitle, closeLabel: L.close,
+            dirty && button(L.discard, () => setConfirm(true), { className: 'mf-settings-discard' })))),
+      h(P.Modal, { open: confirm, onClose: () => setConfirm(false), title: L.discardTitle, closeLabel: L.close,
         description: L.discardHelp, className: 'mf-settings-confirm',
-        footer: h(React.Fragment, null, button(L.keepEditing, () => setConfirm(''), { variant: 'outline' }), button(L.discard, () => { const goBack = confirm === 'back'; reset(); if (goBack) onBack() }, { variant: 'primary' })) }))
+        footer: h(React.Fragment, null, button(L.keepEditing, () => setConfirm(false), { variant: 'outline' }), button(L.discard, reset, { variant: 'primary' })) }))
   }
   function Ready({ info, forms, ...props }) {
     const form = forms.get(info.namespace)
@@ -381,11 +377,10 @@ export function createSettingsPage(React, P) {
       pending?.then(() => { if (active) setPending(undefined) })
       return () => { active = false }
     }, [pending])
-    if (snapshot.status === 'loading' || pending) return h('div', { className: 'mf-settings' }, h('p', { role: 'status' }, pending ? props.labels.saving : props.labels.loading),
-      props.onBack && h(P.Button, { onClick: props.onBack }, props.labels.back))
+    if (snapshot.status === 'loading' || pending) return h('div', { className: 'mf-settings' }, h('p', { role: 'status' }, pending ? props.labels.saving : props.labels.loading))
     return h(Editor, { ...props, info, form })
   }
-  return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = 'en', onBack, standalone = false }) {
+  return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = 'en' }) {
     const L = settingsCopy[locale.startsWith('zh') ? 'zh' : 'en']
     const [state, setState] = useState({})
     const [version, setVersion] = useState(0)
@@ -395,10 +390,9 @@ export function createSettingsPage(React, P) {
       api.request('/configuration').then(info => { if (active && current()) setState({ api, info }) }, () => { if (active && current()) setState({ api, error: true }) })
       return () => { active = false }
     }, [api, version])
-    if (state.api !== api || !current() || !state.info) return h('div', { className: 'mf-settings mf-settings-page', role: state.error ? 'alert' : 'status' },
+    if (state.api !== api || !current() || !state.info) return h('div', { className: 'mf-settings', role: state.error ? 'alert' : 'status' },
       h('p', null, state.error ? L.loadError : L.loading),
-      state.error && h(P.Button, { variant: 'outline', onClick: () => setVersion(n => n + 1) }, L.retry),
-      onBack && h(P.Button, { variant: 'ghost', onClick: onBack }, L.back))
-    return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L, onBack, standalone })
+      state.error && h(P.Button, { variant: 'outline', onClick: () => setVersion(n => n + 1) }, L.retry))
+    return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L })
   }
 }

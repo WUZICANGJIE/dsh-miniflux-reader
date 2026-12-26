@@ -5,8 +5,10 @@ import { createSettingsPage } from './settings.js'
 import { createSettingsHost, createSettingsMemory } from './settings-host.js'
 import CSS from './styles.css'
 
+const BUNDLE = 'dsh-miniflux-reader'
+
 window.__ModuleLoader__.load({
-  id: 'dsh-miniflux-reader',
+  id: BUNDLE,
   factory(require) {
     const React = require('react')
     const P = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -49,6 +51,7 @@ window.__ModuleLoader__.load({
           return () => { disposed = true; accountListeners.clear(); ReaderPage.dispose?.(); style.remove() }
         }, 'miniflux-reader: styles')
         function Page() {
+          const [settingsHint, setSettingsHint] = React.useState('')
           const selectedAccount = React.useSyncExternalStore(subscribeAccount, readAccount)
           const generation = React.useSyncExternalStore(
             callback => ctx.connection.generation.subscribe(callback),
@@ -56,7 +59,16 @@ window.__ModuleLoader__.load({
           )
           const current = React.useCallback(() => !disposed && !!generation && ctx.connection.generation.getSnapshot() === generation && account.epoch === selectedAccount.epoch, [generation, selectedAccount.epoch])
           const adapter = React.useMemo(() => ({ ...createAdapter({ current, scope: selectedAccount.id, onScopeChange: changeAccount }),
-            openSettings: () => ctx.layout.selectPanel('miniflux-reader-settings'),
+            openSettings() {
+              // The host can grant or revoke plugin manager access while reading.
+              try {
+                const navigation = ctx.get('pluginNavigation')
+                if (typeof navigation?.openBundle === 'function') return navigation.openBundle(BUNDLE)
+              } catch { /* Fall through to the manual path. */ }
+              setSettingsHint(ctx.locale.getSnapshot().active.startsWith('zh')
+                ? '请打开「插件 → Miniflux 阅读器 → 设置」。'
+                : 'Open Plugins → Miniflux Reader → Settings.')
+            },
           }), [current])
           const discuss = React.useMemo(() => createDiscuss(ctx, { isScopeCurrent: current }), [current])
           const scope = React.useMemo(() => ({ connectionId: `dsh:${generation?.id ?? 'disconnected'}:${selectedAccount.epoch}`, profile: selectedAccount.id || 'default' }), [generation, selectedAccount])
@@ -67,15 +79,17 @@ window.__ModuleLoader__.load({
             return () => clearInterval(timer)
           }, [adapter, generation])
           if (!generation) return h('div', { className: 'mf-connection', role: 'status' }, 'Connecting…')
-          return h(ReaderPage, { adapter, scope, discuss })
+          return h(React.Fragment, null,
+            h(ReaderPage, { adapter, scope, discuss }),
+            settingsHint && h(P.Toast, { text: settingsHint, onDone: () => setSettingsHint('') }))
         }
-        function Settings({ standalone = false, surface = 'native' }) {
+        function Settings() {
           const generation = React.useSyncExternalStore(callback => ctx.connection.generation.subscribe(callback), () => ctx.connection.generation.getSnapshot())
           const locale = React.useSyncExternalStore(callback => ctx.locale.subscribe(callback), () => ctx.locale.getSnapshot())
           const current = React.useCallback(() => !disposed && !!generation && ctx.connection.generation.getSnapshot() === generation, [generation])
           const api = React.useMemo(() => createAdapter({ current, onScopeChange: changeAccount }), [current])
           const host = React.useMemo(() => createSettingsHost(ctx, current), [current])
-          const memory = React.useMemo(() => settingsMemory.forConnection(generation, surface, current), [generation, surface, current])
+          const memory = React.useMemo(() => settingsMemory.forConnection(generation, current), [generation, current])
           const storeCredential = async (ref, value) => {
             if (!current()) throw new Error('The reader connection changed.')
             const result = await ctx.remote.credentials.set(ref, value)
@@ -83,15 +97,10 @@ window.__ModuleLoader__.load({
           }
           if (!generation) return h('div', { className: 'mf-connection', role: 'status' }, locale.active.startsWith('zh') ? '正在连接…' : 'Connecting…')
           return h(SettingsPage, { key: generation.id, api, host, memory, current, forms: ctx.configForms, storeCredential,
-            locale: locale.active, standalone,
-            onBack: standalone ? () => ctx.layout.selectPanel(PANEL) : undefined,
-          })
+            locale: locale.active })
         }
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL }, Page)), 'miniflux-reader: page')
-        ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'miniflux-reader-settings' }, () => h(Settings, { standalone: true, surface: 'reader' }))), 'miniflux-reader: settings page')
-        ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: PANEL, order: 80, label: () => 'Miniflux' }, Settings)), 'miniflux-reader: native settings')
-        ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({ name: 'settings.section.icon', id: PANEL }, Icon)), 'miniflux-reader: settings icon')
-        ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({ name: 'plugins.bundle.config', key: 'dsh-miniflux-reader' }, () => h(Settings, { surface: 'plugins' }))), 'miniflux-reader: plugin settings')
+        ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({ name: 'plugins.bundle.config', key: BUNDLE }, Settings)), 'miniflux-reader: plugin settings')
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL, order: 25, label: () => 'Miniflux' }, Icon)), 'miniflux-reader: navigation')
       }
     }

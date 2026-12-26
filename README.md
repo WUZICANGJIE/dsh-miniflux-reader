@@ -16,8 +16,8 @@ dsh plugin --profile web add dsh-miniflux-reader
 
 ## 开始使用
 
-1. 打开侧栏的 **Miniflux → 设置**，填入服务器地址和 Miniflux API 令牌，点「保存并测试」。
-2. 选一篇文章。已读状态和收藏会同步到 Miniflux，收藏需要 Miniflux 2.3.2 或更新版本。
+1. 打开 **插件 → Miniflux 阅读器 → 设置**，填入服务器地址和 Miniflux API 令牌，点「保存并测试」。
+2. 在侧栏打开 **Miniflux**，选一篇文章。已读状态和收藏会同步到 Miniflux，收藏需要 Miniflux 2.3.2 或更新版本。
 3. 点「总结」生成摘要，或点「讨论」在新会话里打开一份可编辑的草稿。长文只带入前 6,000 个字符。**草稿不会自动发送。**
 
 ## 谁能看到文章？
