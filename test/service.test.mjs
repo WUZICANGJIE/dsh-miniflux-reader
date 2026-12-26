@@ -23,6 +23,11 @@ function fixture(options = {}) {
       return response(null, 204)
     }
     if (u.pathname === '/v1/me') return response({ id: 7 })
+    if (u.pathname === '/v1/version') return response({ version: '2.3.6' })
+    if (u.pathname === '/v1/entries/ids') {
+      const ids = [...rows.values()].filter(r => r.status === 'unread').map(r => r.id).sort((a, b) => b - a)
+      return response({ total: ids.length, entry_ids: ids })
+    }
     if (u.pathname === '/v1/entries') {
       let entries = [...rows.values()].filter(row => (!u.searchParams.has('before_entry_id') || row.id < Number(u.searchParams.get('before_entry_id'))) && (!u.searchParams.has('status') || row.status === u.searchParams.get('status')))
       return response({ total: entries.length, entries: entries.slice(0, Number(u.searchParams.get('limit'))) })
@@ -271,21 +276,186 @@ test('stale account header and credential rotation during bulk preflight refuse 
   const f = fixture({ resolveCredential: async () => ({ value: token }) })
   f.config.apiKeyEnv = 'MINIFLUX_API_KEY'
   await assert.rejects(f.service.setStatus({ entry_ids: [90], status: 'read' }, { accountScope: 'stale' }), { status: 409, code: 'scope_changed' })
-  f.setHandler(async (url, opts) => { const res = await f.normal(url, opts); if (new URL(url).pathname === '/v1/entries') token = 'rotated-token'; return res })
+  f.setHandler(async (url, opts) => { const res = await f.normal(url, opts); if (new URL(url).pathname === '/v1/entries/ids') token = 'rotated-token'; return res })
   await assert.rejects(f.service.markAllRead({ scope: 'all' }), { status: 409, code: 'scope_changed' })
   assert.equal(f.calls.filter(c => c.method === 'PUT').length, 0)
 })
 
-test('bulk whole-library uses authenticated user and includes hidden/unloaded articles', async () => {
+test('main feed refuses old or unverifiable servers before a single unfiltered ID page can be written', async () => {
+  for (const answer of [
+    ...['2.3.5', '2.3.3', 'v2.2.99', '1.99.99', '2.3.6-rc.1', '2.3.6+build', '2.3.06', '2.3', ' 2.3.6', '2.3.6\n', 'dev', 236, ['2.3.6']].map(version => () => response({ version })),
+    () => response({}), () => response(null), () => response('2.3.6'), () => response({}, 404),
+    () => new Response('not json'), () => { throw new Error('offline') },
+  ]) {
+    const f = fixture()
+    // Old servers ignore globally_visible: the ordinary fixture returns even this hidden row.
+    f.rows.get(90).feed.hide_globally = true
+    f.setHandler((url, opts) => new URL(url).pathname === '/v1/version' ? answer() : f.normal(url, opts))
+    await assert.rejects(f.service.markAllRead({ scope: 'all' }), error =>
+      error.outcome === 'not_applied' && error.uncertain === false && /^Nothing was marked read\..*2\.3\.6/.test(error.detail))
+    assert.deepEqual(f.calls.map(c => [c.method, c.url.pathname]), [['GET', '/v1/version']])
+    assert.equal(f.rows.get(90).status, 'unread')
+  }
+})
+
+test('main feed verifies the stable version on each click, including after a downgrade', async () => {
+  const f = fixture()
+  let version
+  f.setHandler((url, opts) => new URL(url).pathname === '/v1/version' ? response({ version }) : f.normal(url, opts))
+  for (version of ['2.3.6', 'v2.3.6', '2.3.10', '2.10.0', '3.0.0']) {
+    f.rows.get(90).status = 'unread'
+    const start = f.calls.length
+    assert.equal((await f.service.markAllRead({ scope: 'all' })).outcome, 'applied')
+    assert.equal(f.calls[start].headers['Cache-Control'], 'no-cache, no-store')
+    assert.deepEqual(f.calls.slice(start).map(c => [c.method, c.url.pathname]), [
+      ['GET', '/v1/version'], ['GET', '/v1/entries/ids'], ['PUT', '/v1/entries'], ['GET', '/v1/entries/ids'],
+    ])
+  }
+  version = '2.3.5'
+  f.rows.get(90).status = 'unread'
+  const start = f.calls.length
+  await assert.rejects(f.service.markAllRead({ scope: 'all' }), /2\.3\.6/)
+  assert.deepEqual(f.calls.slice(start).map(c => c.url.pathname), ['/v1/version'])
+  assert.equal(f.rows.get(90).status, 'unread')
+})
+
+test('main feed bulk uses only server-side IDs, including unloaded entries', async () => {
   const f = fixture()
   const result = await f.service.markAllRead({ scope: 'all' })
   assert.equal(result.unread_before, 90)
   assert.equal(result.remaining_unread, 0)
   assert.equal(result.outcome, 'applied')
   const writes = f.calls.filter(c => c.method === 'PUT')
-  assert.deepEqual(writes.map(c => c.url.pathname), ['/v1/users/7/mark-all-as-read'])
-  assert.ok(f.calls.every(c => !c.url.searchParams.has('globally_visible')))
+  assert.deepEqual(writes.map(c => c.url.pathname), ['/v1/entries'])
+  assert.deepEqual(JSON.parse(writes[0].body), { entry_ids: [...f.rows.keys()], status: 'read' })
+  assert.ok(f.calls.every(c => c.headers['X-Auth-Token'] === 'synthetic-token'))
+  const ids = [...f.rows.keys()].slice(0, 26)
+  await assert.rejects(f.service.setStatus({ entry_ids: ids, status: 'read' }), { status: 400 })
+  await assert.rejects(f.service.markAllRead({ scope: 'all', entry_ids: ids }), { status: 400 })
   await assert.rejects(f.service.markAllRead({ scope: 'all', search: 'word' }), { status: 400 })
+  assert.equal(f.calls.length, 4)
+})
+
+test('main feed empty ID array sends nothing', async () => {
+  const f = fixture()
+  f.rows.clear()
+  assert.deepEqual(await f.service.markAllRead({ scope: 'all' }), {
+    scope: { scope: 'all' }, outcome: 'nothing', unread_before: 0, sent: false, uncertain: false, remaining_unread: 0, newer_unread: 0,
+  })
+  assert.deepEqual(f.calls.map(c => [c.method, c.url.pathname]), [['GET', '/v1/version'], ['GET', '/v1/entries/ids']])
+})
+
+test('main feed rejects incomplete, malformed or unavailable IDs without broader fallback', async () => {
+  for (const page of [null, [3], {}, { total: 0 }, { total: 0, entry_ids: null }, { total: 0, entry_ids: [2] }, { total: 1, entry_ids: null },
+    { total: 2, entry_ids: [1] }, { total: '1', entry_ids: [1] }, { total: 2, entry_ids: [2, 2] }, { total: 2, entry_ids: [2, 3] },
+    ...[false, '1', 0, -1, 1.2, Number.MAX_SAFE_INTEGER + 1].map(id => ({ total: 1, entry_ids: [id] })),
+  ]) {
+    const f = fixture()
+    f.setHandler((url, opts) => new URL(url).pathname === '/v1/version' ? f.normal(url, opts) : response(page, page === null ? 404 : 200))
+    await assert.rejects(f.service.markAllRead({ scope: 'all' }), { outcome: 'not_applied', uncertain: false })
+    assert.deepEqual(f.calls.map(c => [c.method, c.url.pathname]), [['GET', '/v1/version'], ['GET', '/v1/entries/ids']])
+  }
+})
+
+test('main feed readback separates snapshot survivors from arrivals before the PUT', async () => {
+  for (const survivor of [false, true]) {
+    const f = fixture()
+    f.rows.get(89).status = 'read'
+    f.setHandler(async (url, opts) => {
+      if (opts.method !== 'PUT') return f.normal(url, opts)
+      for (const id of [91, 92]) f.rows.set(id, { ...f.rows.get(90), id })
+      const answer = await f.normal(url, opts)
+      if (survivor) f.rows.get(1).status = 'unread'
+      return answer
+    })
+    const result = await f.service.markAllRead({ scope: 'all' })
+    assert.equal(result.unread_before, 89)
+    assert.equal(result.outcome, survivor ? 'mismatch' : 'applied')
+    assert.equal(result.remaining_unread, survivor ? 1 : 0)
+    assert.equal(result.newer_unread, 2)
+    assert.equal(f.rows.get(91).status, 'unread')
+    assert.equal(f.rows.get(92).status, 'unread')
+    const puts = f.calls.filter(c => c.method === 'PUT')
+    assert.equal(puts.length, 1)
+    assert.ok(!JSON.parse(puts[0].body).entry_ids.includes(89))
+  }
+})
+
+test('main feed cursor covers up to 100000 IDs once and verifies survivors beyond the first page', async () => {
+  const f = fixture()
+  const ids = Array.from({ length: 100_000 }, (_, i) => 200_000 - 2 * i)
+  const arrivals = Array.from({ length: 10_000 }, (_, i) => 210_000 - i)
+  let unread = ids
+  f.setHandler((url, opts) => {
+    if (new URL(url).pathname === '/v1/version') return f.normal(url, opts)
+    if (opts.method === 'PUT') {
+      unread = [...arrivals, 2]
+      return response(null, 204)
+    }
+    const cursor = new URL(url).searchParams.get('before_entry_id')
+    const page = cursor ? unread.filter(id => id < Number(cursor)) : unread
+    return response({ total: page.length, entry_ids: page.slice(0, 10_000) })
+  })
+  const result = await f.service.markAllRead({ scope: 'all' })
+  assert.deepEqual(result, { scope: { scope: 'all' }, unread_before: ids.length, sent: true, uncertain: false, remaining_unread: 1, newer_unread: arrivals.length, outcome: 'mismatch' })
+  const puts = f.calls.filter(c => c.method === 'PUT')
+  assert.deepEqual(puts.map(c => c.url.pathname), ['/v1/entries'])
+  assert.deepEqual(JSON.parse(puts[0].body), { entry_ids: ids, status: 'read' })
+  assert.equal(f.calls[0].url.pathname, '/v1/version')
+  const gets = f.calls.slice(1).filter(c => c.method === 'GET')
+  const cursors = [null, ...Array.from({ length: 9 }, (_, i) => String(ids[(i + 1) * 10_000 - 1])), null, String(arrivals.at(-1))]
+  assert.deepEqual(gets.map(c => c.url.searchParams.get('before_entry_id')), cursors)
+  for (const { url } of gets) {
+    assert.equal(url.pathname, '/v1/entries/ids')
+    const { before_entry_id, ...filters } = Object.fromEntries(url.searchParams)
+    assert.deepEqual(filters, { status: 'unread', globally_visible: 'true', order: 'id', direction: 'desc', limit: '10000' })
+  }
+})
+
+test('main feed fails closed on too many IDs or any inconsistent cursor page', async () => {
+  const first = Array.from({ length: 10_000 }, (_, i) => 10_002 - i)
+  for (const [total, next] of [
+    [100_001, null], [10_002, { total: 1, entry_ids: [1] }], [10_002, { total: 3, entry_ids: [3, 2, 1] }],
+    [10_002, { total: 2, entry_ids: [3, 1] }], [10_002, { total: 2, entry_ids: [4, 1] }],
+    [10_002, { total: 2, entry_ids: [2] }], [10_002, { total: 0, entry_ids: null }], [10_002, null],
+  ]) {
+    const f = fixture()
+    f.setHandler((url, opts) => {
+      if (new URL(url).pathname === '/v1/version') return f.normal(url, opts)
+      return f.calls.length === 2 ? response({ total, entry_ids: first }) : response(next, next ? 200 : 503)
+    })
+    await assert.rejects(f.service.markAllRead({ scope: 'all' }), { status: 502, outcome: 'not_applied', uncertain: false })
+    assert.deepEqual(f.calls.map(c => c.method), total > 100_000 ? ['GET', 'GET'] : ['GET', 'GET', 'GET'])
+  }
+})
+
+test('main feed readback failure never retries and only an uncertain PUT holds the account', async () => {
+  for (const lost of [false, true]) {
+    const f = fixture()
+    let sent = false
+    f.setHandler(async (url, opts) => {
+      if (sent) return response(lost ? { total: 1, entry_ids: [] } : { total: 0, entry_ids: null })
+      const res = await f.normal(url, opts)
+      if (opts.method === 'PUT') {
+        sent = true
+        if (lost) throw new Error('lost response after commit')
+      }
+      return res
+    })
+    const result = await f.service.markAllRead({ scope: 'all' })
+    assert.equal(result.outcome, 'unknown')
+    assert.equal(result.sent, true)
+    assert.equal(result.uncertain, lost)
+    assert.equal(result.remaining_unread, null)
+    assert.equal(result.newer_unread, null)
+    assert.match(result.detail, lost ? /may or may not/ : /Miniflux accepted/)
+    assert.deepEqual(f.calls.map(c => c.method), ['GET', 'GET', 'PUT', 'GET'])
+    f.setHandler(f.normal)
+    assert.equal((await f.service.entry(90)).uncertain, lost)
+    const change = f.service.setStatus({ entry_ids: [90], status: 'unread' })
+    if (lost) await assert.rejects(change, /Nothing was changed/)
+    else assert.equal((await change).outcome, 'applied')
+  }
 })
 
 test('bulk preflight refuses contradictory or wrong-scope rows before dispatch', async () => {
@@ -297,7 +467,7 @@ test('bulk preflight refuses contradictory or wrong-scope rows before dispatch',
   assert.equal(f.calls.filter(c => c.method === 'PUT').length, 0)
 })
 
-test('bulk snapshot counts newer arrivals separately without subtracting inconsistent GET totals', async () => {
+test('native category bulk counts newer arrivals separately without subtracting inconsistent GET totals', async () => {
   const f = fixture()
   f.setHandler(async (url, opts) => {
     const res = await f.normal(url, opts)
@@ -309,7 +479,7 @@ test('bulk snapshot counts newer arrivals separately without subtracting inconsi
     }
     return res
   })
-  const result = await f.service.markAllRead({ scope: 'all' })
+  const result = await f.service.markAllRead({ scope: 'category', category_id: 4 })
   assert.equal(result.outcome, 'applied')
   assert.equal(result.remaining_unread, 0)
   assert.equal(result.newer_unread, null)
@@ -330,7 +500,7 @@ test('slow markAllRead upstream PUT taking over 15s succeeds without triggering 
   const f = fixture()
   let finishPut; let putSignal
   f.setHandler((url, opts) => {
-    if (opts.method === 'PUT' && new URL(url).pathname.endsWith('/mark-all-as-read')) {
+    if (opts.method === 'PUT' && new URL(url).pathname === '/v1/entries') {
       putSignal = opts.signal
       return new Promise((resolve, reject) => {
         const onAbort = () => reject(opts.signal.reason || new Error('aborted'))
@@ -341,13 +511,16 @@ test('slow markAllRead upstream PUT taking over 15s succeeds without triggering 
     return f.normal(url, opts)
   })
   const pending = f.service.markAllRead({ scope: 'all' })
-  while (!finishPut) await flush()
+  await flush()
+  assert.ok(finishPut, 'the main feed batch uses PUT /v1/entries')
   f.advance(35_000)
   t.mock.timers.tick(35_000)
   await flush()
   assert.equal(putSignal.aborted, false, 'bulk PUT must not abort at the default 15s cap')
   finishPut()
   const result = await pending
+  assert.equal(f.calls.filter(c => c.method === 'PUT').length, 1)
+  f.setHandler(f.normal)
   assert.equal(result.outcome, 'applied')
   assert.equal(result.uncertain, false)
   assert.equal(result.remaining_unread, 0)
@@ -382,6 +555,9 @@ test('markAllRead upstream PUT exceeding the 60s cap aborts and enters the 10-mi
   const result = await pending
   assert.equal(result.sent, true)
   assert.equal(result.uncertain, true)
+  assert.deepEqual(f.calls.map(c => [c.method, c.url.pathname]), [
+    ['GET', '/v1/version'], ['GET', '/v1/entries/ids'], ['PUT', '/v1/entries'], ['GET', '/v1/entries/ids'],
+  ])
   assert.equal((await f.service.entry(90)).uncertain, true)
   await assert.rejects(f.service.setStarred(90, { starred: true }), /Nothing was changed/)
   await assert.rejects(f.service.markAllRead({ scope: 'feed', feed_id: 3 }), /Nothing was marked read/)
@@ -414,17 +590,23 @@ test('non-bulk upstream requests and markAllRead preflight still time out at 15s
   t.mock.timers.tick(1)
   await assert.rejects(pendingGet, { status: 504 })
 
-  // Bulk preflight GET /v1/me still uses the 15s per-call timeout and refuses unsent.
-  activeSignal = null
-  const pendingPreflight = f.service.markAllRead({ scope: 'all' })
-  while (!activeSignal) await flush()
-  f.advance(14_999)
-  t.mock.timers.tick(14_999)
-  await flush()
-  assert.equal(activeSignal.aborted, false)
-  f.advance(1)
-  t.mock.timers.tick(1)
-  await assert.rejects(pendingPreflight, error => error.status === 504 && error.detail.startsWith('Nothing was marked read.') && !error.uncertain)
+  // Both main feed preflight GETs keep the 15s per-call cap and refuse unsent.
+  for (const path of ['/v1/version', '/v1/entries/ids']) {
+    activeSignal = null
+    f.setHandler((url, opts) => new URL(url).pathname === path ? hang(url, opts) : f.normal(url, opts))
+    const pendingPreflight = f.service.markAllRead({ scope: 'all' })
+    await flush()
+    assert.ok(activeSignal)
+    f.advance(14_999)
+    t.mock.timers.tick(14_999)
+    await flush()
+    assert.equal(activeSignal.aborted, false)
+    f.advance(1)
+    t.mock.timers.tick(1)
+    await assert.rejects(pendingPreflight, error => error.status === 504 && error.detail.startsWith('Nothing was marked read.') && !error.uncertain)
+    assert.ok(f.calls.every(c => c.method === 'GET'))
+  }
+  f.setHandler(hang)
 
   // Bulk preflight scopeUnread (GET /v1/entries) also stays at the 15s per-call timeout.
   activeSignal = null
@@ -514,9 +696,39 @@ test('real HTTP transport against disposable Miniflux verifies full library and 
   assert.equal(page.total, 217)
   assert.equal(page.entries.length, 25)
   assert.equal((await service.setStarred(650, { starred: false })).entry.starred, false)
-  assert.equal((await service.markAllRead({ scope: 'all' })).unread_before, 650)
+  const stars = mock.entries.map(e => e.starred)
+  const visible = mock.entries.filter(e => e.feed_id === 1).map(e => e.id)
+  const start = mock.calls.length
+  const result = await service.markAllRead({ scope: 'all' })
+  assert.deepEqual(result, { scope: { scope: 'all' }, unread_before: 217, sent: true, uncertain: false, remaining_unread: 0, newer_unread: 0, outcome: 'applied' })
+  const query = { status: 'unread', globally_visible: 'true', order: 'id', direction: 'desc', limit: '10000' }
+  assert.deepEqual(mock.calls.slice(start), [
+    { method: 'GET', path: '/v1/version', query: {}, body: null },
+    { method: 'GET', path: '/v1/entries/ids', query, body: null },
+    { method: 'PUT', path: '/v1/entries', query: {}, body: { entry_ids: visible, status: 'read' } },
+    { method: 'GET', path: '/v1/entries/ids', query, body: null },
+  ])
+  assert.ok(mock.entries.every(e => e.status === (e.feed_id === 1 ? 'read' : 'unread')), 'unloaded visible rows read; hidden feed and hidden category untouched')
+  assert.deepEqual(mock.entries.map(e => e.starred), stars)
   assert.equal((await service.entries({ view: 'all' })).total, 650)
   assert.equal((await service.entries()).total, 0)
+
+  // Explicit scopes still include hidden subscriptions and use their native operation.
+  for (const [scope, path, feedId] of [
+    [{ scope: 'category', category_id: 2 }, '/v1/categories/2/mark-all-as-read', 3],
+    [{ scope: 'feed', feed_id: 2 }, '/v1/feeds/2/mark-all-as-read', 2],
+  ]) {
+    const start = mock.calls.length
+    const expected = mock.entries.filter(e => e.feed_id === feedId).length
+    const receipt = await service.markAllRead(scope)
+    assert.equal(receipt.unread_before, expected)
+    assert.equal(receipt.outcome, 'applied')
+    const calls = mock.calls.slice(start)
+    assert.deepEqual(calls.filter(c => c.method === 'PUT'), [{ method: 'PUT', path, query: {}, body: null }])
+    assert.ok(calls.every(c => c.path !== '/v1/version' && !('globally_visible' in c.query)))
+    assert.ok(mock.entries.filter(e => e.feed_id === feedId).every(e => e.status === 'read'))
+  }
+  assert.deepEqual(mock.entries.map(e => e.starred), stars)
 })
 
 test('readback concurrency is bounded to three while preserving input order', async () => {

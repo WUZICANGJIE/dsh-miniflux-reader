@@ -31,18 +31,19 @@ export function createMockMiniflux({ beforeRequest } = {}) {
     if (req.headers['x-auth-token'] !== 'fixture-token') return send(401, { error_message: 'Unauthorized' })
     if (await beforeRequest?.({ call, req, res, send })) return
     if (req.method === 'GET' && url.pathname === '/v1/me') return send(200, { id: 1, username: 'fixture' })
-    if (req.method === 'GET' && url.pathname === '/v1/version') return send(200, { version: '2.3.2' })
+    if (req.method === 'GET' && url.pathname === '/v1/version') return send(200, { version: '2.3.6' })
     if (req.method === 'GET' && url.pathname === '/v1/categories') return send(200, categories.map(category => ({ ...category, total_unread: entries.filter(e => e.feed.category.id === category.id && e.status === 'unread').length, feed_count: feeds.filter(f => f.category.id === category.id).length })))
     if (req.method === 'GET' && url.pathname === '/v1/feeds') return send(200, feeds)
     if (req.method === 'GET' && url.pathname === '/v1/feeds/counters') return send(200, {
       unreads: Object.fromEntries(feeds.map(f => [f.id, entries.filter(e => e.feed_id === f.id && e.status === 'unread').length])),
       reads: Object.fromEntries(feeds.map(f => [f.id, entries.filter(e => e.feed_id === f.id && e.status === 'read').length])),
     })
-    if (req.method === 'GET' && url.pathname === '/v1/entries') {
+    if (req.method === 'GET' && ['/v1/entries', '/v1/entries/ids'].includes(url.pathname)) {
       const q = url.searchParams
       let rows = entries.filter(e => (!q.has('status') || e.status === q.get('status')) && (!q.has('starred') || e.starred === (q.get('starred') === 'true')) && (!q.has('feed_id') || e.feed_id === Number(q.get('feed_id'))) && (!q.has('category_id') || e.feed.category.id === Number(q.get('category_id'))) && (!q.has('before_entry_id') || e.id < Number(q.get('before_entry_id'))) && (q.get('globally_visible') !== 'true' || !e.feed.hide_globally && !e.feed.category.hide_globally) && (!q.has('search') || e.title.toLowerCase().includes(q.get('search').toLowerCase())))
       const total = rows.length
       rows = rows.slice(Number(q.get('offset') || 0), Number(q.get('offset') || 0) + Number(q.get('limit') || 100))
+      if (url.pathname === '/v1/entries/ids') return send(200, { total, entry_ids: rows.map(row => row.id) })
       return send(200, { total, entries: rows })
     }
     const detail = url.pathname.match(/^\/v1\/entries\/(\d+)$/)

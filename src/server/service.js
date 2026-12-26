@@ -25,6 +25,8 @@ export const SUMMARY_SYSTEM_PROMPT = `将给定文章写成读者扫一眼就能
 const QUARANTINE_MS = 600_000
 const MARK_ALL_PUT_TIMEOUT_MS = 60_000
 const MARK_ALL_DEADLINE_MS = 75_000
+const MAIN_PAGE_SIZE = 10_000
+const MAX_MAIN_IDS = 100_000
 const MAX_RESPONSE = 2 * 1024 * 1024
 const UNKNOWN = 'Miniflux may or may not have applied this change. Changes to these articles are paused for 10 minutes; refresh can show only an observation, not safe clearance.'
 const ACCEPTED_UNVERIFIED = 'Miniflux accepted this change, but its current state could not be read back. Refresh to see it.'
@@ -520,8 +522,8 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
   }
   async function exchange(s, path, query = {}, { method = 'GET', body, deadline = now() + 15_000, callTimeoutMs = 15_000, signal } = {}) {
-    const validGet = /^\/v1\/(?:categories|feeds|feeds\/counters|me|entries|entries\/[1-9]\d*)$/.test(path)
-    const validPut = path === '/v1/entries' || /^\/v1\/(?:users|feeds|categories)\/[1-9]\d*\/mark-all-as-read$/.test(path)
+    const validGet = /^\/v1\/(?:categories|feeds|feeds\/counters|me|version|entries|entries\/(?:ids|[1-9]\d*))$/.test(path)
+    const validPut = path === '/v1/entries' || /^\/v1\/(?:feeds|categories)\/[1-9]\d*\/mark-all-as-read$/.test(path)
     if ((method === 'GET' && !validGet) || (method === 'PUT' && !validPut) || !['GET', 'PUT'].includes(method)) bad('Unsupported upstream operation.')
     const u = new URL(path, s.origin)
     for (const [key, value] of Object.entries(query)) u.searchParams.set(key, String(value))
@@ -532,6 +534,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     try {
       signalCheck(signal)
       const headers = { 'X-Auth-Token': s.key, Accept: 'application/json', 'Accept-Encoding': 'gzip', 'User-Agent': 'dsh-miniflux-reader' }
+      if (path === '/v1/version') headers['Cache-Control'] = 'no-cache, no-store'
       if (body !== undefined) headers['Content-Type'] = 'application/json'
       sent = true
       const response = await fetchImpl(u.href, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: controller.signal })
@@ -629,16 +632,52 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       throw new ReaderError(error.status || 503, `Nothing was changed. ${error instanceof ReaderError ? error.detail : 'The request could not be sent.'}`, { outcome: 'not_applied', uncertain: false, ...(error.code === 'scope_changed' ? { code: error.code, account_scope: error.account_scope } : {}) })
     } finally { guard?.release() }
   }
-  async function scopeUnread(s, scope, target, owner, deadline, below) {
+  async function requireMainFeedVersion(s, deadline, signal) {
+    // Older ID endpoints silently ignore globally_visible and the cursor. Check on every click.
+    const requirement = 'Marking the main feed read requires a verified stable Miniflux release (2.3.6 or newer).'
+    let raw
+    try { raw = await exchange(s, '/v1/version', {}, { deadline, signal }) }
+    catch (error) { throw new ReaderError(error.status || 502, requirement) }
+    const match = typeof raw?.version === 'string' && /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(raw.version)
+    if (!match) throw new ReaderError(502, requirement)
+    const parts = match.slice(1).map(Number)
+    const [major, minor, patch] = parts
+    if (!parts.every(Number.isSafeInteger) || major < 2 || (major === 2 && (minor < 3 || (minor === 3 && patch < 6)))) {
+      throw new ReaderError(502, requirement)
+    }
+  }
+  async function mainUnreadIds(s, deadline, signal) {
+    const query = { status: 'unread', globally_visible: true, order: 'id', direction: 'desc', limit: MAIN_PAGE_SIZE }
+    const ids = []
+    let expected
+    do {
+      if (ids.length) query.before_entry_id = ids.at(-1)
+      const raw = await exchange(s, '/v1/entries/ids', query, { deadline, signal })
+      const page = raw?.entry_ids
+      // total is the number below this cursor, including this page. Never write a partial snapshot.
+      if (!object(raw) || !Number.isSafeInteger(raw.total) || raw.total < 0 || raw.total > MAX_MAIN_IDS ||
+          !Array.isArray(page) || page.length !== Math.min(raw.total, MAIN_PAGE_SIZE) ||
+          (expected !== undefined && raw.total !== expected - ids.length)) {
+        throw new ReaderError(502, 'Miniflux returned an invalid main feed snapshot.')
+      }
+      expected ??= raw.total
+      for (const entryId of page) {
+        if (!isId(entryId) || (ids.length && entryId >= ids.at(-1))) throw new ReaderError(502, 'Miniflux returned an invalid main feed cursor.')
+        ids.push(entryId)
+      }
+    } while (ids.length < expected)
+    return ids
+  }
+  async function scopeUnread(s, scope, target, deadline, below) {
     const query = { status: 'unread', order: 'id', direction: 'desc', limit: 1 }
-    if (scope !== 'all') query[`${scope}_id`] = target
+    query[`${scope}_id`] = target
     if (below !== undefined) query.before_entry_id = below
     const raw = await exchange(s, '/v1/entries', query, { deadline })
     const row = raw?.entries?.[0]
     const valid = object(raw) && Number.isSafeInteger(raw.total) && raw.total >= 0 && Array.isArray(raw.entries) && raw.entries.length === Math.min(raw.total, 1)
     if (!valid) throw new ReaderError(502, 'Miniflux returned an unread count this reader could not verify.')
     if (raw.total === 0) return [0, null]
-    const sameScope = scope === 'all' ? row.user_id === owner : scope === 'feed' ? row.feed_id === target : row.feed?.category?.id === target
+    const sameScope = scope === 'feed' ? row?.feed_id === target : row?.feed?.category?.id === target
     if (!isId(row?.id) || row.status !== 'unread' || !isId(row.feed_id) || row.feed?.id !== row.feed_id || !sameScope || (below !== undefined && row.id >= below)) throw new ReaderError(502, 'Miniflux returned an unread count this reader could not verify.')
     return [raw.total, row.id]
   }
@@ -776,19 +815,32 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         const s = await settings(opts.signal, opts.accountScope)
         guard = await lock(s, [0], true, opts.signal)
         const deadline = now() + MARK_ALL_DEADLINE_MS
-        const owner = scope === 'all' ? (await exchange(s, '/v1/me', {}, { deadline, signal: opts.signal }))?.id : null
-        if (scope === 'all' && !isId(owner)) throw new ReaderError(502, 'Miniflux returned an invalid user.')
-        const [before, head] = await scopeUnread(s, scope, target, owner, deadline)
+        // Legacy clients send scope=all from every view. Only the server can supply the ID batch.
+        let snapshot = null
+        if (scope === 'all') {
+          await requireMainFeedVersion(s, deadline, opts.signal)
+          snapshot = await mainUnreadIds(s, deadline, opts.signal)
+        }
+        const [before, head] = snapshot ? [snapshot.length, snapshot[0]] : await scopeUnread(s, scope, target, deadline)
         result = { scope: { ...body }, unread_before: before, sent: false, uncertain: false, remaining_unread: 0, newer_unread: 0 }
         if (before === 0) return { ...result, outcome: 'nothing' }
-        const collection = { all: 'users', feed: 'feeds', category: 'categories' }[scope]
-        uncertain = await settle(s, guard, `/v1/${collection}/${target || owner}/mark-all-as-read`, undefined, deadline, opts.signal, false, opts.accountScope, MARK_ALL_PUT_TIMEOUT_MS)
+        const path = snapshot ? '/v1/entries' : `/v1/${scope === 'feed' ? 'feeds' : 'categories'}/${target}/mark-all-as-read`
+        const payload = snapshot ? { entry_ids: snapshot, status: 'read' } : undefined
+        uncertain = await settle(s, guard, path, payload, deadline, opts.signal, false, opts.accountScope, MARK_ALL_PUT_TIMEOUT_MS)
         sent = true; result.sent = true; result.uncertain = uncertain
-        const [total, newest] = await scopeUnread(s, scope, target, owner, deadline)
-        let remaining; let newer
-        if (total === 0 || newest <= head) { remaining = total; newer = 0 }
-        else if (total === 1) { remaining = 0; newer = 1 }
-        else { [remaining] = await scopeUnread(s, scope, target, owner, deadline, head + 1); newer = null }
+        let remaining = 0; let newer = 0
+        if (snapshot) {
+          const targets = new Set(snapshot)
+          for (const id of await mainUnreadIds(s, deadline)) {
+            if (targets.has(id)) remaining++
+            else if (id > head) newer++
+          }
+        } else {
+          const [total, newest] = await scopeUnread(s, scope, target, deadline)
+          if (total === 0 || newest <= head) remaining = total
+          else if (total === 1) newer = 1
+          else { [remaining] = await scopeUnread(s, scope, target, deadline, head + 1); newer = null }
+        }
         return { ...result, outcome: remaining === 0 ? 'applied' : 'mismatch', remaining_unread: remaining, newer_unread: newer }
       } catch (error) {
         if (sent) return { ...result, outcome: 'unknown', remaining_unread: null, newer_unread: null, detail: uncertain ? UNKNOWN : ACCEPTED_UNVERIFIED }
