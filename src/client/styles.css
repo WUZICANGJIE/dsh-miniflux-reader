@@ -5,13 +5,17 @@
 }
 [data-plugin="dsh-miniflux-reader"] [data-selectable-text],
 [data-plugin="dsh-miniflux-reader"] [data-article-body] { user-select: text; }
-[data-plugin="dsh-miniflux-reader"] :focus-visible {
+/* DSH's default 4px inset also positions the sliding tab indicator. */
+[data-plugin="dsh-miniflux-reader"] [data-sidebar-filter] [role="tab"] { height: 26px; }
+[data-plugin="dsh-miniflux-reader"] [data-sidebar-item]:focus-visible,
+[data-plugin="dsh-miniflux-reader"] [data-entry-id]:focus-visible { outline-offset: -2px; }
+[data-plugin="dsh-miniflux-reader"] .mf-search { box-sizing: border-box; min-width: 0; height: 34px; border-radius: var(--dsw-radius-lg, 16px); }
+/* DSH Input draws the search focus ring on its wrapper. */
+[data-plugin="dsh-miniflux-reader"] :focus-visible:where(:not(input)) {
   outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px;
 }
 [data-plugin="dsh-miniflux-reader"] [data-region] { min-height: 0; }
 [data-plugin="dsh-miniflux-reader"] [data-region="list"] { overscroll-behavior: contain; }
-[data-plugin="dsh-miniflux-reader"] [data-region="article"] { scrollbar-gutter: stable; }
-[data-plugin="dsh-miniflux-reader"] input { color: inherit; font: inherit; }
 [data-plugin="dsh-miniflux-reader"] .miniflux-scope-menu { max-width: 100%; min-width: 0; }
 [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: miniflux-reader-spin 1s linear infinite; }
 @keyframes miniflux-reader-spin { to { transform: rotate(360deg); } }
@@ -20,23 +24,27 @@
 }
 .mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }
 .mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
-.mf-settings h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
 .mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-.mf-settings-group, .mf-settings-fields { min-width: 0; }
-.mf-settings .mf-settings-refresh { height: 28px; padding: 0 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
-.mf-settings details { padding-top: 6px; }
-.mf-settings summary { cursor: pointer; width: fit-content; color: var(--dsw-alias-label-secondary); padding: 6px 0; font-size: 12px; line-height: 18px; min-height: 30px; box-sizing: border-box; }
-.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 12px 0; }
+.mf-settings-group { min-width: 0; }
+.mf-settings .mf-settings-refresh { height: 20px; padding: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.mf-settings summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; min-height: 32px; }
+.mf-settings summary::after { content: ''; flex: none; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg) translate(-1px, -1px); }
+.mf-settings details[open] > summary::after { transform: rotate(225deg); }
+.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 8px 0; }
+.mf-settings-group > .mf-settings-field:first-child { padding-top: 0; }
+/* Leave room for the host's sticky headers and the field label on validation focus. */
+.mf-settings [data-field][aria-invalid=true] { scroll-margin-block-start: 10em; }
 .mf-settings-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.mf-settings-field label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.mf-settings-field label { flex: 1 1 min-content; min-width: 0; line-height: 20px; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
 .mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }
 .mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }
-.mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; background: var(--dsw-alias-bg-layer-3); }
-.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; font: inherit; font-size: 13px; line-height: 1.5; }
+.mf-settings .mf-settings-input, .mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; background: var(--dsw-alias-bg-layer-3); }
+.mf-settings button, .mf-settings .mf-settings-input { border-radius: var(--dsw-radius-lg, 16px); }
+.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; padding-inline: 0; font: inherit; font-size: 14px; line-height: 1.5; }
 .mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
 .mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }
 .mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }
-.mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; justify-content: space-between; gap: 12px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: inherit; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; }
+.mf-settings .mf-settings-model-trigger { padding-inline: 11px 8px; justify-content: space-between; gap: 12px; border: 1px solid var(--dsw-alias-border-l4); box-shadow: none; color: inherit; font: inherit; text-align: left; }
 .mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }
 /* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */
@@ -48,7 +56,7 @@
 .mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .mf-settings p + p { margin-top: 4px; }
 .mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }
-.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); padding: 12px; }
+.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xl, 20px); padding: 12px; }
 .mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
 .mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }
 .mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
@@ -57,11 +65,14 @@
 .mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }
 .mf-settings-actions { padding-top: 16px; }
 .mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.mf-settings-discard { margin-inline-start: auto; }
-.mf-settings .mf-settings-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.mf-settings-result:empty { flex-basis: 0; }
+.mf-settings-action-buttons button { height: 34px; padding-inline: 12px; font-size: 13px; }
+.mf-settings .mf-settings-save { min-width: 144px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.mf-settings:lang(zh) .mf-settings-save { min-width: 104px; }
 @media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }
 .mf-settings-confirm { max-width: 440px; }
+@media (pointer: coarse) { .mf-settings-input input { font-size: 16px; } }
 @media (max-width: 767px) {
-  .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }
+  .mf-settings button, .mf-settings .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }
 }

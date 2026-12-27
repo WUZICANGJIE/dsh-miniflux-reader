@@ -1,10 +1,25 @@
 /** Small prop adapters around the host's shared primitives. No host React identity is copied. */
 export function createUI(React, P) {
   const h = React.createElement
-  function Button({ variant = 'ghost', size = 'sm', loading, style, ...props }) {
+  function Button({ variant = 'ghost', size = 'sm', loading, style, tooltip, shortcutKeys, ...props }) {
     const iconOnly = size === 'icon-xs'
-    return h(P.Button, { ...props, type: props.type || 'button', variant, size: 'sm', 'aria-busy': loading || undefined,
-      style: iconOnly ? { width: 28, height: 28, padding: 0, flexShrink: 0, ...style } : style })
+    // Only toolbar actions opt in. Disabled controls still need native hover text.
+    const withTip = tooltip && P.Tooltip
+    const button = h(P.Button, {
+      ...props, type: props.type || 'button', variant, size: 'sm', 'aria-busy': loading || undefined,
+      title: withTip && !props.disabled ? undefined : tooltip || props.title,
+      style: {
+        borderRadius: 'var(--dsw-radius-lg, 16px)',
+        ...(iconOnly ? { width: 34, height: 34, padding: 0, flexShrink: 0 } : {}),
+        ...(variant === 'outline' ? { height: 34, borderColor: 'var(--dsh-button-outline-color, var(--dsw-alias-border-l3))', boxShadow: 'none' } : {}),
+        ...style
+      }
+    })
+    if (!withTip) return button
+    return h(P.Tooltip, {
+      label: tooltip, shortcutKeys, side: 'bottom', portal: true,
+      disabled: props.disabled || props['aria-expanded'] === true
+    }, button)
   }
   const names = {
     'chevron-down': 'IconChevronDownOutlineRegular', 'chevron-right': 'IconChevronRightOutlineRegular',
@@ -12,6 +27,7 @@ export function createUI(React, P) {
     search: 'IconSearchOutlineRegular', close: 'IconCloseOutlineRegular', warning: 'IconWarningOutlineRegular',
     'link-external': 'IconLinkOutlineRegular', 'star-full': 'IconStarFillRegular',
     star: 'IconStarOutlineRegular', check: 'IconCheckOutlineRegular',
+    mail: 'IconMailUnreadOutlineRegular', 'mail-read': 'IconMailReadOutlineRegular',
     'comment-discussion': 'IconNewChatOutlineRegular', sparkle: 'IconSparkleRegular',
     ellipsis: 'IconEllipsisOutlineRegular', loading: 'IconLoadingOutlineRegular'
   }
@@ -44,6 +60,6 @@ export function createUI(React, P) {
   function SegmentedControl({ value, onChange, options, className }) {
     return h(P.SegmentedTabs, { value, onChange, className, label: 'Miniflux', items: options.map(option => ({ value: option.id, id: 'miniflux-view-' + option.id, panelId: 'miniflux-entries', label: option.label })) })
   }
-  function Separator() { return h('hr', { style: { margin: '8px 0', border: 0, borderTop: '1px solid var(--dsw-alias-border-l1)' } }) }
+  function Separator() { return h('hr', { style: { margin: '4px 0', border: 0, borderTop: '1px solid var(--dsw-alias-border-l1)' } }) }
   return { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator }
 }

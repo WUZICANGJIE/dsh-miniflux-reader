@@ -118,7 +118,14 @@ test('bundle settings use the full detail column without a second page header or
   assert.equal(layout.width, '100%')
   assert.ok(!layout.maxWidth || layout.maxWidth === 'none', layout.maxWidth)
   assert.ok(!section.querySelector('header'))
-  assert.deepEqual([...section.querySelectorAll('h2')].map(node => node.textContent), ['Miniflux connection', 'Article summaries'])
+  assert.equal(section.querySelectorAll('h2').length, 0)
+  assert.equal(window.getComputedStyle(section.querySelector('.mf-settings-body')).gap, '24px')
+  for (const [locale, token, model, refresh] of [['en', 'API token', 'Summary model', 'Refresh models'], ['zh', 'API 令牌', '摘要模型', '刷新模型']]) {
+    await f.render({ locale })
+    assert.equal(f.input('token').labels[0].textContent, token)
+    assert.equal(f.input('summaryModel').labels[0].textContent, model)
+    assert.equal(f.buttons(refresh).length, 1)
+  }
   assert.notEqual(window.getComputedStyle(section.querySelector('.mf-settings-body')).overflowY, 'auto')
   await f.render({ api: { request: async () => { throw new Error('Unavailable') } } })
   assert.ok(!f.node().querySelector('.mf-settings-page'))
@@ -225,6 +232,8 @@ test('credential failure and connection failure distinguish already-saved settin
 test('discard is confirmed; host unmount restores the draft in memory, and locale changes preserve edits', async t => {
   const f = await fixture(t)
   await f.type('token', 'unsaved-memory-token')
+  const actions = f.node().querySelector('.mf-settings-action-buttons')
+  assert.deepEqual([...actions.querySelectorAll('button')].map(button => button.textContent), ['Discard changes', 'Save and test'])
   await f.click('Discard changes')
   assert(f.node().querySelector('[role=dialog]'))
   await f.click('Continue editing')

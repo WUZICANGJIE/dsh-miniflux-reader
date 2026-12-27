@@ -63,7 +63,7 @@ export function createSettingsPage(React, P) {
         } }, h('span', { className: 'mf-settings-model-value', title: label }, label),
         P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true })) })
   }
-  function Editor({ info, form, api, host, storeCredential, current, memory, labels: L }) {
+  function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
     const snapshot = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot())
     // Values and their revision MUST come from the same accepted native snapshot.
     const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
@@ -316,7 +316,7 @@ export function createSettingsPage(React, P) {
       : groups.find(group => group.id === editor.draft.summaryModel?.provider)?.models.find(model => model.id === editor.draft.summaryModel?.model)?.name || modelName(editor.draft.summaryModel)
     if (selectedMissing) modelItems.push(choice(selected, `${selectedLabel} (${catalog.status === 'loading' ? L.modelLoading : catalog.status === 'error' ? L.modelError : L.unavailable})`, true))
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
-    return h('section', { ref: section, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
+    return h('section', { ref: section, lang, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
         h('div', { className: 'mf-settings-body' },
           !writable && h('p', { role: 'status', className: 'mf-settings-notice' }, L.readOnly),
@@ -326,34 +326,31 @@ export function createSettingsPage(React, P) {
               h('dt', null, L[name]), h('dd', null, L.latest, ': ', display(settingsValue(snapshot.value)[name], name), h('br'), L.mine, ': ', display(editor.draft[name], name))))),
             button(L.reload, () => setConfirm(true)), button(L.rebase, rebase)),
           notice && notice !== 'conflict' && h('p', { role: ['restored', 'connectionChanged'].includes(notice) ? 'status' : 'alert', className: 'mf-settings-notice' }, L[notice]),
-          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-connection` }, h('h2', { id: `${prefix}-connection` }, L.connection),
-            h('div', { className: 'mf-settings-fields' },
-              input('baseUrl', { type: 'url', placeholder: info.baseUrl || 'https://miniflux.example.org', maxLength: 2048, autoComplete: 'url' }),
-              field(L.token, 'token', h(P.Input, { ...attrs('token'), className: 'mf-settings-input', type: 'password', value: editor.token,
-                onChange: event => edit({ token: event.target.value }, 'token'), disabled: !!busy || !writable || tokenReadOnly,
-                placeholder: tokenConfigured ? L.tokenHelp : L.tokenPlaceholder, autoComplete: 'new-password', spellCheck: false, maxLength: 4096 }),
-                h('span', { id: `${prefix}-token-status`, role: 'status', className: 'mf-settings-token-state' }, h(P.Tag, { tone: tokenConfigured ? 'neutral' : 'quiet' }, tokenStatus))),
-              legacy && h('p', null, L.legacy),
-              h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
-                prepareKey && h('p', null, L.newRefHelp)))),
-          h('section', { className: 'mf-settings-group', 'aria-labelledby': `${prefix}-summary` }, h('h2', { id: `${prefix}-summary` }, L.summary),
-            h('div', { className: 'mf-settings-fields' },
-              field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items: modelItems, value: selected, label: selectedLabel, disabled: !!busy || !writable,
-                onChange: value => {
-                  const specific = value.startsWith('[') ? JSON.parse(value) : null
-                  edit({ draft: { ...editorRef.current.draft, summaryMode: specific ? 'model' : value,
-                    summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel } }, 'summaryModel')
-                } }),
-                button(L.modelRefresh, () => setRefresh(n => n + 1), { size: 'sm', className: 'mf-settings-refresh', disabled: !!busy || catalog.status === 'loading' || catalog.refreshing })),
-              catalog.status !== 'ready' ? h('p', { role: 'status' }, catalog.status === 'loading' ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError)
-                : editor.draft.summaryMode === 'default' ? h('p', { 'data-summary-default-model': true }, L.current, ': ', modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`)
-                  : editor.draft.summaryMode === 'model' && h('p', { role: 'status', className: selectedUnavailable ? 'mf-settings-error' : undefined },
-                    selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`),
-              catalog.status === 'ready' && !groups.length && h('p', null, L.modelEmpty),
-              catalog.value?.failures?.length > 0 && h('p', { role: 'status' }, L.modelFailures, ' ', catalog.value.failures.map(group => group.name).join(', '))))),
+          h('section', { className: 'mf-settings-group', 'aria-label': L.connection },
+            input('baseUrl', { type: 'url', placeholder: info.baseUrl || 'https://miniflux.example.org', maxLength: 2048, autoComplete: 'url' }),
+            field(L.token, 'token', h(P.Input, { ...attrs('token'), className: 'mf-settings-input', type: 'password', value: editor.token,
+              onChange: event => edit({ token: event.target.value }, 'token'), disabled: !!busy || !writable || tokenReadOnly,
+              placeholder: tokenConfigured ? L.tokenHelp : L.tokenPlaceholder, autoComplete: 'new-password', spellCheck: false, maxLength: 4096 }),
+              h('span', { id: `${prefix}-token-status`, role: 'status', className: 'mf-settings-token-state' }, h(P.Tag, { tone: tokenConfigured ? 'neutral' : 'quiet' }, tokenStatus))),
+            legacy && h('p', null, L.legacy),
+            h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
+              prepareKey && h('p', null, L.newRefHelp))),
+          h('section', { className: 'mf-settings-group', 'aria-label': L.summary },
+            field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items: modelItems, value: selected, label: selectedLabel, disabled: !!busy || !writable,
+              onChange: value => {
+                const specific = value.startsWith('[') ? JSON.parse(value) : null
+                edit({ draft: { ...editorRef.current.draft, summaryMode: specific ? 'model' : value,
+                  summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel } }, 'summaryModel')
+              } }),
+              button(L.modelRefresh, () => setRefresh(n => n + 1), { size: 'sm', className: 'mf-settings-refresh', disabled: !!busy || catalog.status === 'loading' || catalog.refreshing })),
+            catalog.status !== 'ready' ? h('p', { role: 'status' }, catalog.status === 'loading' ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError)
+              : editor.draft.summaryMode === 'default' ? h('p', { 'data-summary-default-model': true }, L.current, ': ', modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`)
+                : editor.draft.summaryMode === 'model' && h('p', { role: 'status', className: selectedUnavailable ? 'mf-settings-error' : undefined },
+                  selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`),
+            catalog.status === 'ready' && !groups.length && h('p', null, L.modelEmpty),
+            catalog.value?.failures?.length > 0 && h('p', { role: 'status' }, L.modelFailures, ' ', catalog.value.failures.map(group => group.name).join(', ')))),
         h('footer', { className: 'mf-settings-actions' },
           h('div', { className: 'mf-settings-action-buttons' },
-            h(P.Button, { type: 'submit', variant: 'primary', className: 'mf-settings-save', disabled: !!busy || dirty && !writable || conflict }, busy === 'save' ? L.saving : busy === 'test' ? L.testing : L.save),
             h('div', { role: resultError ? 'alert' : 'status', className: `mf-settings-result${resultError ? ' mf-settings-error' : ''}`, 'data-connection-result': result?.connection },
               result ? h(React.Fragment, null,
                 result.preparedRef && h('p', null, L.preparedRef, ' ', result.preparedRef),
@@ -361,7 +358,8 @@ export function createSettingsPage(React, P) {
                 result.connection !== 'connected' && result.key && h('p', null, result.key === 'keySaved' ? '✓ ' : '⚠ ', L[result.key], result.ref && ' ' + result.ref),
                 result.connection && h('p', null, result.connection === 'connected' ? '✓ ' : '', L[result.connection], result.target && h('span', { className: 'mf-settings-target' }, result.target)))
                 : dirty && h('span', { className: 'mf-settings-dirty' }, L.dirty)),
-            dirty && button(L.discard, () => setConfirm(true), { className: 'mf-settings-discard' })))),
+            dirty && button(L.discard, () => setConfirm(true), { className: 'mf-settings-discard' }),
+            h(P.Button, { type: 'submit', variant: 'primary', className: 'mf-settings-save', disabled: !!busy || dirty && !writable || conflict }, busy === 'save' ? L.saving : busy === 'test' ? L.testing : L.save)))),
       h(P.Modal, { open: confirm, onClose: () => setConfirm(false), title: L.discardTitle, closeLabel: L.close,
         description: L.discardHelp, className: 'mf-settings-confirm',
         footer: h(React.Fragment, null, button(L.keepEditing, () => setConfirm(false), { variant: 'outline' }), button(L.discard, reset, { variant: 'primary' })) }))
@@ -381,7 +379,8 @@ export function createSettingsPage(React, P) {
     return h(Editor, { ...props, info, form })
   }
   return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = 'en' }) {
-    const L = settingsCopy[locale.startsWith('zh') ? 'zh' : 'en']
+    const lang = locale.startsWith('zh') ? 'zh' : 'en'
+    const L = settingsCopy[lang]
     const [state, setState] = useState({})
     const [version, setVersion] = useState(0)
     useEffect(() => {
@@ -393,6 +392,6 @@ export function createSettingsPage(React, P) {
     if (state.api !== api || !current() || !state.info) return h('div', { className: 'mf-settings', role: state.error ? 'alert' : 'status' },
       h('p', null, state.error ? L.loadError : L.loading),
       state.error && h(P.Button, { variant: 'outline', onClick: () => setVersion(n => n + 1) }, L.retry))
-    return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L })
+    return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L, lang })
   }
 }

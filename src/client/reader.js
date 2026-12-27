@@ -2950,8 +2950,7 @@ const T = {
  * plugin's root and wrapped in :where(), so it adds no specificity beyond that scope and never
  * reaches the rest of the app. It uses only declared theme tokens. A feed cannot target it: the
  * body allowlist drops every feed `class`, `style` and `id`. Hover lives here too, because an
- * inline background would always win over :hover, as do the search field's placeholder and focus
- * ring, which inline styles cannot reach. */
+ * inline background would always win over :hover. Host controls style their own states. */
 const ROOT_SELECTOR = '[data-plugin="' + PLUGIN_ID + '"]'
 const BODY_SELECTOR = ROOT_SELECTOR + ' [data-article-body]'
 const READER_CSS = [
@@ -2960,8 +2959,8 @@ const READER_CSS = [
   ROOT_SELECTOR + ' :where([data-top-spacer], [data-bottom-spacer]) { pointer-events: none; }',
   ROOT_SELECTOR + ' :where([data-entry-row]) { border-bottom: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; box-sizing: border-box; height: ' + ROW_HEIGHT + 'px; min-height: ' + ROW_HEIGHT + 'px; position: absolute; left: 0; right: 0; overflow: hidden; contain: layout style paint; }',
   ROOT_SELECTOR + ' :where([data-entry-row][data-selected="true"]) { background: var(--dsw-alias-interactive-bg-hover); }',
-  ROOT_SELECTOR + ' :where([data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover, [data-category-toggle]:not(:disabled):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
-  ROOT_SELECTOR + ' :where([data-entry-row] > [data-entry-id]) { background: transparent; border: none; color: inherit; cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: 0.125rem; box-sizing: border-box; height: 100%; min-width: 0; padding: 0.625rem 0.75rem; text-align: left; width: 100%; }',
+  ROOT_SELECTOR + ' :where([data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
+  ROOT_SELECTOR + ' :where([data-entry-row] > [data-entry-id]) { background: transparent; border: none; color: inherit; cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: 0.125rem; box-sizing: border-box; height: 100%; min-width: 0; padding: 0.625rem 16px; text-align: left; width: 100%; }',
   ROOT_SELECTOR + ' :where([data-entry-row][data-has-notice="true"] > [data-entry-id]) { padding-right: 1.75rem; }',
   ROOT_SELECTOR + ' :where([data-entry-title]) { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; line-height: 20px; max-height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }',
   ROOT_SELECTOR + ' :where([data-entry-id]:not([data-entry-status="unread"]) [data-entry-title]) { color: var(--dsw-alias-label-tertiary); }',
@@ -2971,8 +2970,6 @@ const READER_CSS = [
   ROOT_SELECTOR + ' :where([data-entry-read-status]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); white-space: nowrap; }',
   ROOT_SELECTOR + ' :where([data-entry-status-slot]) { display: inline-flex; flex-shrink: 0; width: 12px; height: 12px; }',
   ROOT_SELECTOR + ' :where([data-entry-warning]) { position: absolute; right: 6px; top: 10px; width: 16px; height: 16px; overflow: hidden; color: var(--dsw-alias-label-tertiary); }',
-  ROOT_SELECTOR + ' :where(input[data-control="search"])::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }',
-  ROOT_SELECTOR + ' :where(input[data-control="search"]):focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: -1px; border-color: var(--dsw-alias-state-business-primary); }',
   BODY_SELECTOR + ' { font-size: 1.0625rem; line-height: 1.7; }',
   BODY_SELECTOR + ' :where(p, ul, ol, dl, blockquote, pre, table, figure, hr, h1, h2, h3, h4, h5, h6) { margin: 0 0 0.9em; }',
   BODY_SELECTOR + ' :where(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; margin-top: 1.3em; }',
@@ -3002,6 +2999,7 @@ const READER_CSS = [
   BODY_SELECTOR + ' :where([data-image]) { color: var(--dsw-alias-label-tertiary); font-style: italic; }',
   BODY_SELECTOR + ' :where(a[data-href]) { color: var(--dsw-alias-state-business-primary); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 0.2em; }',
   BODY_SELECTOR + ' :where(a[data-href]:hover) { text-decoration-color: currentColor; }',
+  BODY_SELECTOR + ' > :where(:first-child) { margin-top: 0; }',
   BODY_SELECTOR + ' > :where(:last-child) { margin-bottom: 0; }'
 ].join('\n')
 
@@ -3080,7 +3078,7 @@ const totalUnreadOf = (categories, feeds) => {
   return total
 }
 
-const BADGE_STYLE = { color: T.muted, flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontWeight: 400 }
+const BADGE_STYLE = { color: T.muted, fontSize: 13, flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontWeight: 400 }
 /** A sidebar count: shown only when there is something unread, tabular so columns align. */
 const unreadBadge = (count, hint, formatCount) =>
   count > 0 ? jsx('span', { 'data-unread-count': String(count), title: hint || L.unread, style: BADGE_STYLE, children: formatCount(count) }, 'count') : null
@@ -3090,16 +3088,17 @@ const sidebarButton = (selected, extra = {}) => ({
   // Unselected rows get their hover background from the reader stylesheet.
   ...(selected ? { background: T.rowActive } : {}),
   border: 'none',
-  borderRadius: '0.375rem',
+  borderRadius: 'var(--dsw-radius-lg, 16px)',
+  minHeight: 32,
   color: 'inherit',
   cursor: 'pointer',
   font: 'inherit',
-  padding: '0.25rem 0.5rem',
+  padding: '4px 8px',
   textAlign: 'left',
   ...extra
 })
 
-const FEED_BUTTON = sidebarButton(false, { padding: '0.25rem 0.5rem 0.25rem 1.25rem' })
+const FEED_BUTTON = sidebarButton(false, { padding: '4px 8px 4px 36px' })
 const FEED_BUTTON_MUTED = { ...FEED_BUTTON, color: T.muted }
 const FEED_BUTTON_SELECTED = sidebarButton(true, { padding: FEED_BUTTON.padding })
 const SIDEBAR_LABEL = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }
@@ -3143,6 +3142,17 @@ const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, ope
         jsxs('div', {
           style: row({ gap: 0, minWidth: 0 }),
           children: [
+            jsx(Button, {
+              type: 'button', variant: 'ghost', size: 'icon-xs',
+              'data-category-toggle': String(category.id),
+              'aria-expanded': open,
+              'aria-label': (open ? L.collapse : L.expand) + ' ' + category.title,
+              title: (open ? L.collapse : L.expand) + ' ' + category.title,
+              disabled: childrenFeeds.length === 0,
+              onClick: toggle,
+              style: { width: 24, height: 32, color: T.muted, visibility: childrenFeeds.length ? 'visible' : 'hidden' },
+              children: jsx(Codicon, { name: open ? 'chevron-down' : 'chevron-right', size: 12 })
+            }, 'toggle'),
             jsxs(
               'button',
               {
@@ -3152,23 +3162,11 @@ const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, ope
                 'data-selected': selected ? 'true' : 'false',
                 'aria-current': selected ? 'true' : undefined,
                 title: category.title,
-                style: sidebarButton(selected, { fontWeight: 600 }),
+                style: sidebarButton(selected, { flex: 1, paddingLeft: 0, gap: 4, fontWeight: 600 }),
                 children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint, formatCount)]
               },
               'head'
-            ),
-            jsx('button', {
-              type: 'button',
-              'data-category-toggle': String(category.id),
-              'aria-expanded': open,
-              'aria-label': (open ? L.collapse : L.expand) + ' ' + category.title,
-              title: (open ? L.collapse : L.expand) + ' ' + category.title,
-              disabled: childrenFeeds.length === 0,
-              onClick: toggle,
-              // After the name in DOM order, so the category itself stays its block's first control.
-              style: { background: 'transparent', border: 'none', borderRadius: '0.375rem', color: T.muted, cursor: childrenFeeds.length ? 'pointer' : 'default', display: 'inline-flex', flexShrink: 0, padding: '0.25rem 0.375rem', visibility: childrenFeeds.length ? 'visible' : 'hidden' },
-              children: jsx(Codicon, { name: open ? 'chevron-down' : 'chevron-right', size: 12 })
-            }, 'toggle')
+            )
           ]
         }, 'head-row'),
         open ? jsx('div', { 'data-category-feeds': String(category.id), children: childrenFeeds.map(feed => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally || category.hide_globally), actions, formatCount)) }, 'feeds') : null
@@ -3228,7 +3226,6 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
         borderRight: '1px solid ' + T.border,
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.5rem',
         minWidth: 0,
         minHeight: 0,
         overflow: 'hidden'
@@ -3236,15 +3233,15 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
       children: [
         // Both parts reserve the same stable scrollbar gutter, so the filter and the rows share
         // one content width whether or not the subscriptions overflow. The header never scrolls;
-        // its small bottom padding (taken from the gap) keeps a focus ring inside its clip.
+        // its small bottom padding keeps a focus ring inside its clip.
         jsx('div', {
           'data-sidebar-filter': 'true',
-          style: { flexShrink: 0, overflow: 'hidden', scrollbarGutter: 'stable', padding: '0.75rem 0.75rem 0.25rem' },
+          style: { flexShrink: 0, overflow: 'hidden', scrollbarGutter: 'stable', padding: '16px 16px 6px' },
           children: jsx(ViewSwitcher, { view, onChange: actions.setView, fullWidth: true })
         }, 'views'),
         jsxs('div', {
           'data-sidebar-subscriptions': 'true',
-          style: { display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: '1 1 0', minHeight: 0, minWidth: 0, overflowY: 'auto', scrollbarGutter: 'stable', padding: '0 0.75rem 0.75rem' },
+          style: { display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: '1 1 0', minHeight: 0, minWidth: 0, overflowY: 'auto', scrollbarGutter: 'stable', padding: '0 16px 12px' },
           children: [
             jsx(
               'button',
@@ -3296,9 +3293,7 @@ const SidebarRegion = memo(function SidebarRegion({ categories, feeds, categoryI
  * disabled while that write is pending, and changes its label only when the read-back answer
  * arrives.
  */
-/** An icon-only article action's glyph: the SDK Codicon at one size, with no box overrides, so
- *  every action takes the host's own codicon rendering. mail-read's raised flap is drawn into the
- *  glyph itself; the shared box aligns the icons, not their ink. */
+/** A shared box aligns host icons and the fallback glyphs used on older hosts. */
 const actionIcon = name => jsx(Codicon, { name, size: 14 })
 
 function EntryActions({ entry, pending, actions, held = false }) {
@@ -3317,7 +3312,8 @@ function EntryActions({ entry, pending, actions, held = false }) {
         'data-action': action,
         'data-pending': busy ? 'true' : 'false',
         'aria-label': label,
-        title: held ? L.bulkHoldTooltip : label,
+        tooltip: held ? L.bulkHoldTooltip : label,
+        shortcutKeys: action === 'toggle-read' ? ['M'] : ['S'],
         'aria-pressed': pressed,
         disabled: busy || blocked,
         onClick: event => {
@@ -4098,7 +4094,11 @@ function MoreMenu({ state, actions }) {
       ...(actions.openSettings ? [{ id: 'settings', label: L.settings }] : [])
     ],
     onSelect: id => { setOpen(false); if (id === 'auto-read') actions.setAutoRead(scrollRead ? 'off' : 'scroll'); else if (id === 'settings') actions.openSettings(); else actions.toggleShortcuts() },
-    anchor: jsx(Button, { variant: 'ghost', size: 'icon-xs', 'data-control': 'more', 'aria-label': L.more, title: L.more, onClick: () => setOpen(!open), children: jsx(Codicon, { name: 'ellipsis', size: 16 }) })
+    anchor: jsx(Button, {
+      variant: 'ghost', size: 'icon-xs', 'data-control': 'more', 'aria-label': L.more,
+      'aria-haspopup': 'menu', 'aria-expanded': open, tooltip: L.more, onClick: () => setOpen(!open),
+      children: jsx(Codicon, { name: 'ellipsis', size: 16 })
+    })
   }) })
 }
 
@@ -4116,7 +4116,7 @@ function MarkAllReadControl({ state, actions }) {
     variant: 'ghost',
     size: 'sm',
     'data-action': 'mark-all-read',
-    style: { height: 'auto', minHeight: '1.75rem', whiteSpace: 'normal' },
+    style: { height: 'auto', minHeight: '1.75rem', paddingInline: 0, whiteSpace: 'normal' },
     loading: pending,
     disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
     title,
@@ -4264,45 +4264,36 @@ function SearchBox({ value = '', onSearch, onDraft }) {
     applied.current = normalizeSearch(next)
     if (typeof onSearch === 'function') onSearch(next)
   }
-  return jsxs('div', {
-    style: { position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0 },
-    children: [
-      jsx('span', { 'aria-hidden': true, style: { position: 'absolute', left: '0.5rem', display: 'inline-flex', color: T.muted, pointerEvents: 'none' }, children: jsx(Codicon, { name: 'search', size: 12 }) }, 'icon'),
-      jsx('input', {
-        type: 'search',
-        'data-control': 'search',
-        value: text,
-        placeholder: L.searchPlaceholder,
-        'aria-label': L.search,
-        maxLength: MAX_SEARCH_CHARS,
-        spellCheck: false,
-        onChange: event => edit(event.target.value),
-        onCompositionStart: () => { composingRef.current = true; setComposing(true) },
-        onCompositionEnd: event => {
-          composingRef.current = false
-          edit(event.currentTarget.value)
-          setComposing(false)
-        },
-        onKeyDown: event => {
-          // Candidate confirmation/cancellation belongs to the IME, including browsers that
-          // report the final composition key with keyCode 229 instead of isComposing.
-          if (composingRef.current || event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            apply(event.currentTarget.value)
-          } else if (event.key === 'Escape') {
-            event.preventDefault()
-            if (text) apply('')
-            else event.currentTarget.blur()
-          }
-        },
-        style: {
-          width: '100%', minWidth: 0, boxSizing: 'border-box', font: 'inherit', fontSize: '0.8125rem',
-          padding: '0.25rem 0.5rem 0.25rem 1.625rem', border: '1px solid ' + T.border, borderRadius: '0.375rem',
-          background: T.surface, color: 'var(--dsw-alias-label-primary)'
-        }
-      }, 'input')
-    ]
+  return jsx(P.Input, {
+    className: 'mf-search',
+    icon: jsx(Codicon, { name: 'search', size: 16 }),
+    type: 'search',
+    'data-control': 'search',
+    value: text,
+    placeholder: L.searchPlaceholder,
+    'aria-label': L.search,
+    maxLength: MAX_SEARCH_CHARS,
+    spellCheck: false,
+    onChange: event => edit(event.target.value),
+    onCompositionStart: () => { composingRef.current = true; setComposing(true) },
+    onCompositionEnd: event => {
+      composingRef.current = false
+      edit(event.currentTarget.value)
+      setComposing(false)
+    },
+    onKeyDown: event => {
+      // Candidate confirmation/cancellation belongs to the IME, including browsers that
+      // report the final composition key with keyCode 229 instead of isComposing.
+      if (composingRef.current || event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        apply(event.currentTarget.value)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        if (text) apply('')
+        else event.currentTarget.blur()
+      }
+    }
   })
 }
 
@@ -4332,12 +4323,15 @@ function ShortcutsPanel({ actions }) {
     children: [
       jsxs('div', { style: row({ justifyContent: 'space-between', marginBottom: '0.25rem' }), children: [
         jsx('span', { style: { fontWeight: 600 }, children: L.shortcuts }, 'title'),
-        jsx(Button, { type: 'button', variant: 'ghost', size: 'icon-xs', 'aria-label': L.dismiss, title: L.dismiss, onClick: actions.toggleShortcuts, children: jsx(Codicon, { name: 'close', size: 12 }) }, 'close')
+        jsx(Button, { type: 'button', variant: 'ghost', size: 'icon-xs', 'aria-label': L.dismiss, tooltip: L.dismiss, shortcutKeys: ['Esc'], onClick: actions.toggleShortcuts, children: jsx(Codicon, { name: 'close', size: 12 }) }, 'close')
       ] }, 'head'),
       jsx('dl', {
         style: { display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.125rem 0.75rem', margin: 0 },
         children: L.shortcutList.flatMap(([keys, label]) => [
-          jsx('dt', { style: { color: T.muted, fontFamily: 'var(--ds-font-family-code)', whiteSpace: 'nowrap' }, children: keys }, 'k-' + keys),
+          jsx('dt', {
+            style: { color: T.muted, fontFamily: 'var(--ds-font-family-code)', whiteSpace: 'nowrap' },
+            children: P.ShortcutKeys ? jsx(P.ShortcutKeys, { keys: [keys] }) : keys
+          }, 'k-' + keys),
           jsx('dd', { style: { margin: 0 }, children: label }, 'd-' + keys)
         ])
       }, 'list')
@@ -4353,21 +4347,23 @@ const ListToolbar = memo(function ListToolbar({ count, actions, ...state }) {
     {
       'data-list-toolbar': 'true',
       style: {
-        display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 0,
+        display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0,
         borderBottom: '1px solid ' + T.border,
-        padding: '0.75rem 0.75rem 0.5rem'
+        padding: '16px 16px 8px'
       },
       children: [
-        jsxs('div', { 'data-toolbar-row': 'search', style: { ...toolbarRow, gridTemplateColumns: 'minmax(0, 1fr) auto auto', gap: '0.25rem' }, children: [
+        jsxs('div', { 'data-toolbar-row': 'search', style: { ...toolbarRow, gridTemplateColumns: 'minmax(0, 1fr) auto auto' }, children: [
           typeof actions.setSearch === 'function'
             ? jsx(SearchBox, { value: state.search || '', onSearch: actions.setSearch, onDraft: actions.setSearchDraft }, 'search-' + state.scopeGeneration)
             : jsx('span', {}, 'no-search'),
           jsx(Button, {
             type: 'button', variant: 'ghost', size: 'icon-xs', 'data-control': 'refresh',
             'aria-label': state.refreshing ? L.refreshing : L.refresh,
-            title: state.refreshing ? L.refreshing : L.refresh,
+            tooltip: state.refreshing ? L.refreshing : L.refresh, shortcutKeys: ['R'],
             loading: Boolean(state.refreshing), onClick: actions.refresh,
-            children: jsx(Codicon, { name: 'refresh', size: 14, spinning: Boolean(state.refreshing) })
+            children: state.refreshing && P.StateDot
+              ? jsx(P.StateDot, { state: 'ongoing', size: 14 })
+              : jsx(Codicon, { name: 'refresh', size: 14, spinning: Boolean(state.refreshing) })
           }, 'refresh'),
           jsx(MoreMenu, { state, actions }, 'more')
         ] }, 'search'),
@@ -4406,7 +4402,7 @@ const ListRegion = memo(function ListRegion({
   } else if (state.status === 'unconfigured') {
     body = jsxs('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1 }, children: [
       jsx(EmptyState, { title: L.notConfigured, description: state.error || '' }, 'unconfigured'),
-      actions.openSettings ? jsx(Button, { variant: 'secondary', size: 'sm', onClick: actions.openSettings, style: { marginBottom: 24 }, children: L.settings }, 'settings') : null
+      actions.openSettings ? jsx(Button, { variant: 'outline', size: 'sm', onClick: actions.openSettings, style: { marginBottom: 24 }, children: L.settings }, 'settings') : null
     ] }, 'unconfigured')
   } else if (state.entries.length === 0 && !(state.exhausted === false && state.lastScannedCursor)) {
     body = state.search
@@ -4484,7 +4480,7 @@ function SummaryPanel({ summary, actions }) {
     'data-article-summary': status,
     role: 'status',
     'aria-busy': status === 'working' ? 'true' : undefined,
-    style: { border: '1px solid ' + T.border, borderRadius: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.875rem 1rem', minWidth: 0 },
+    style: { border: '1px solid ' + T.border, borderRadius: 'var(--dsw-radius-xl, 20px)', display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.875rem 1rem', minWidth: 0 },
     children: [
       jsxs('div', {
         style: row({ flexWrap: 'wrap', gap: '0.25rem', minWidth: 0 }),
@@ -4591,19 +4587,19 @@ function HandoffPrompt({ pending, actions }) {
 }
 
 /** The reading column: a comfortable measure, centred in a wide pane. */
-const ARTICLE_COLUMN = { display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, width: '100%', maxWidth: '46rem', margin: '0 auto', paddingBlockStart: '0.25rem' }
+const ARTICLE_COLUMN = { display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: 0, width: '100%', maxWidth: '46rem', margin: '0 auto' }
 
 /** Title and byline, from the stored article or, while its body loads, from its list row. */
 function articleHeader(entry) {
   const published = entry.published_at ? formatDateTime(entry.published_at) : ''
   const minutes = Number.isSafeInteger(entry.reading_time) && entry.reading_time > 0 ? entry.reading_time : 0
   return [
-    jsx('h1', { style: { fontSize: '1.375rem', lineHeight: 1.3, margin: 0, fontWeight: 600, overflowWrap: 'anywhere' }, children: entry.title || L.untitled }, 'title'),
+    jsx('h1', { style: { fontSize: '1.375rem', lineHeight: '34px', margin: 0, fontWeight: 600, overflowWrap: 'anywhere' }, children: entry.title || L.untitled }, 'title'),
     jsxs(
       'div',
       {
         'data-article-meta': 'true',
-        style: { color: T.muted, display: 'flex', flexWrap: 'wrap', fontSize: '0.8125rem', gap: '0.25rem 0.75rem', minWidth: 0, overflowWrap: 'anywhere' },
+        style: { color: T.muted, display: 'flex', flexWrap: 'wrap', fontSize: '0.8125rem', gap: 8, minWidth: 0, overflowWrap: 'anywhere' },
         children: [
           jsx('span', { children: entry.feed_title }, 'feed'),
           entry.author ? jsx('span', { children: entry.author }, 'author') : null,
@@ -4619,7 +4615,7 @@ function articleHeader(entry) {
 const ArticleRegion = memo(function ArticleRegion({
   article, articleStatus, articleError, selectedId, scopeGeneration, articleGeneration,
   previewEntry, pending, writeError, bulkHold = false, articleSummary, handoffWorking = false,
-  showShortcuts = false, actions, narrow = false, locale: _locale
+  showShortcuts = false, actions, narrow = false, locale
 }) {
   const regionRef = useRef(null)
   const parsedBody = useMemo(
@@ -4656,6 +4652,7 @@ const ArticleRegion = memo(function ArticleRegion({
     body = jsx(EmptyState, { title: L.noSelection,  }, 'empty')
   } else {
     const sourceUrl = safeHref(article.url)
+    const actionStyle = { minWidth: locale === 'zh' ? 72 : 116, paddingInline: 8, borderColor: 'var(--dsw-alias-border-l2)' }
     body = jsxs(
       'article',
       {
@@ -4670,7 +4667,7 @@ const ArticleRegion = memo(function ArticleRegion({
               'data-article-toolbar': 'true',
               role: 'group',
               'aria-label': L.articleActions,
-              style: row({ flexWrap: 'wrap', gap: '0.125rem', minWidth: 0 }),
+              style: row({ flexWrap: 'wrap', minWidth: 0 }),
               children: [
                 typeof actions.setRead === 'function'
                   ? jsx(EntryActions, { entry: article, pending, actions, held: bulkHold }, 'state-actions')
@@ -4678,22 +4675,27 @@ const ArticleRegion = memo(function ArticleRegion({
                 sourceUrl
                   ? jsx(Button, {
                       type: 'button', variant: 'ghost', size: 'icon-xs', 'data-action': 'open-original',
-                      'aria-label': L.openOriginal, title: L.openOriginal,
+                      'aria-label': L.openOriginal, tooltip: L.openOriginal, shortcutKeys: ['V'],
                       onClick: () => actions.openExternal(sourceUrl), children: actionIcon('link-external')
                     }, 'original')
                   : null,
-                jsxs(Button, {
-                  type: 'button', variant: 'ghost', size: 'sm', 'data-action': 'summarize',
-                  disabled: handoffWorking || Boolean(articleSummary),
-                  loading: handoffWorking || Boolean(articleSummary && articleSummary.status === 'working'),
-                  title: articleSummary && articleSummary.status !== 'working' ? L.summaryDismissFirst : undefined,
-                  onClick: () => actions.handoff('summarize'), children: [jsx(Codicon, { name: 'sparkle', size: 14 }, 'icon'), L.summarize]
-                }, 'summarize'),
-                jsxs(Button, {
-                  type: 'button', variant: 'ghost', size: 'sm', 'data-action': 'discuss',
-                  disabled: handoffWorking, loading: handoffWorking,
-                  onClick: () => actions.handoff('discuss'), children: [jsx(Codicon, { name: 'comment-discussion', size: 14 }, 'icon'), L.discuss]
-                }, 'discuss')
+                jsxs('div', {
+                  style: row({ flexWrap: 'wrap', marginInlineStart: 'auto', minWidth: 0 }),
+                  children: [
+                    jsxs(Button, {
+                      type: 'button', variant: 'outline', style: actionStyle, 'data-action': 'summarize',
+                      disabled: handoffWorking || Boolean(articleSummary),
+                      loading: handoffWorking || Boolean(articleSummary && articleSummary.status === 'working'),
+                      title: articleSummary && articleSummary.status !== 'working' ? L.summaryDismissFirst : undefined,
+                      onClick: () => actions.handoff('summarize'), children: [jsx(Codicon, { name: 'sparkle', size: 14 }, 'icon'), L.summarize]
+                    }, 'summarize'),
+                    jsxs(Button, {
+                      type: 'button', variant: 'outline', style: actionStyle, 'data-action': 'discuss',
+                      disabled: handoffWorking, loading: handoffWorking,
+                      onClick: () => actions.handoff('discuss'), children: [jsx(Codicon, { name: 'comment-discussion', size: 14 }, 'icon'), L.discuss]
+                    }, 'discuss')
+                  ]
+                }, 'handoff')
               ]
             },
             'actions'
@@ -4716,7 +4718,7 @@ const ArticleRegion = memo(function ArticleRegion({
       ref: regionRef,
       'data-region': 'article',
       role: 'region', 'aria-label': L.articleLabel, tabIndex: -1,
-      style: { minWidth: 0, overflow: 'auto', padding: '1rem 1.25rem' },
+      style: { boxSizing: 'border-box', minWidth: 0, overflow: 'auto', padding: '16px 24px' },
       children: [narrow ? jsx(BackToList, { actions, showShortcuts }, 'back') : null, body]
     },
     'article-region'

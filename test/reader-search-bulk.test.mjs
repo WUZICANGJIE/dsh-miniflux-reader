@@ -31,8 +31,40 @@ async function fixture(t) {
     search.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
   })
   const compose = type => act(async () => search.dispatchEvent(new dom.window.CompositionEvent(type, { bubbles: true })))
-  return { library, store, input, compose, bulk }
+  const key = (key, keyCode) => act(async () => {
+    search.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, keyCode, bubbles: true }))
+  })
+  return { library, store, input, compose, bulk, search, key }
 }
+
+test('host Input keeps IME keys local and applies only complete searches', async t => {
+  const f = await fixture(t)
+  assert.ok(f.search.closest('[data-host-input]'), 'reader search uses DSH Input')
+  assert.equal(f.search.type, 'search')
+  assert.equal(f.search.maxLength, 200)
+  const queries = () => f.library.fixture.calls.filter(c => c.bare === '/entries')
+    .map(c => new URLSearchParams(c.query).get('search'))
+  f.search.focus()
+  await f.compose('compositionstart')
+  await f.input('に')
+  await f.key('Enter')
+  await f.key('Escape')
+  assert.equal(f.search.value, 'に')
+  await f.input('日本')
+  await f.compose('compositionend')
+  await f.key('Enter', 229)
+  assert.deepEqual(queries(), [null])
+  await f.key('Enter')
+  assert.deepEqual(queries(), [null, '日本'])
+  await f.key('Escape')
+  assert.equal(f.search.value, '')
+  assert.ok(document.activeElement === f.search)
+  await f.key('Escape')
+  assert.ok(document.activeElement !== f.search)
+  await act(async () => new Promise(resolve => setTimeout(resolve, 425)))
+  assert.deepEqual(queries(), [null, '日本', null])
+  assert.deepEqual(writeCalls(f.library.fixture), [])
+})
 
 for (const composing of [false, true]) test(`bulk search intent disables the mounted action before debounce (composing=${composing})`, async t => {
   const f = await fixture(t)

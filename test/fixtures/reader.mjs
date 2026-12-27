@@ -11,6 +11,7 @@ export function importReader(source) {
 
 const h = React.createElement
 export const primitives = {
+  Input: ({ className, icon, ...props }) => h('span', { className, 'data-host-input': '' }, icon, h('input', props)),
   Button: ({ variant, size, icon, children, ...props }) => h('button', props, icon, children),
   SegmentedTabs: ({ items, value, onChange, label, className }) => h('div', { role: 'tablist', 'aria-label': label, className }, items.map(item => h('button', { key: item.id, id: item.id, role: 'tab', 'data-value': item.value, 'aria-selected': value === item.value, 'aria-controls': item.panelId, onClick: () => onChange(item.value) }, item.label))),
   Menu: ({ open, items, onSelect, anchor }) => h('div', null, anchor, open ? h('div', { role: 'menu' }, items.map(item =>

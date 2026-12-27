@@ -89,7 +89,7 @@ describe('Stage B2 mounted Mark all read', () => {
 
   it('feed wins over category; category alone is the collection; the view tab never narrows it', async () => {
     await mountReader()
-    await settle(() => click(mounted.$('[data-region="sidebar"]').querySelector('[data-category-id="22"]').querySelector('button')))
+    await settle(() => click(mounted.$('[data-region="sidebar"]').querySelector('[data-category-id="22"]').querySelector('[data-sidebar-item="category"]')))
     await settleUntil(() => library.fixture.calls.some(c => c.query.includes('category_id=22')), 'category list')
     await settle(() => click(mounted.$('[data-value="starred"]')))
     await markAll()

@@ -1,7 +1,7 @@
 export const settingsCopy = {
   en: {
     title: 'Miniflux settings', connection: 'Miniflux connection',
-    baseUrl: 'Server address', apiKeyEnv: 'Credential reference', token: 'Miniflux API token', advanced: 'Advanced connection options',
+    baseUrl: 'Server address', apiKeyEnv: 'Credential reference', token: 'API token', advanced: 'Advanced connection options',
     tokenHelp: 'Leave blank to keep the saved token', tokenPlaceholder: 'Enter API token',
     savedKey: 'Token saved', missingKey: 'No token saved', checkingKey: 'Checking token status…', unknownKey: 'Token status unavailable',
     pendingKey: 'Not saved', keyReadOnly: 'Read-only credential',
@@ -38,7 +38,7 @@ export const settingsCopy = {
   },
   zh: {
     title: 'Miniflux 设置', connection: 'Miniflux 连接',
-    baseUrl: '服务器地址', apiKeyEnv: '凭据名称', token: 'Miniflux API 令牌', advanced: '高级连接选项',
+    baseUrl: '服务器地址', apiKeyEnv: '凭据名称', token: 'API 令牌', advanced: '高级连接选项',
     tokenHelp: '留空保留已保存的令牌', tokenPlaceholder: '输入 API 令牌',
     savedKey: '令牌已保存', missingKey: '尚未保存令牌', checkingKey: '正在检查令牌状态…', unknownKey: '无法读取令牌状态',
     pendingKey: '尚未保存', keyReadOnly: '只读凭据',

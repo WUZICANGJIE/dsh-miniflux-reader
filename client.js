@@ -3,16 +3,31 @@
   // src/client/ui.js
   function createUI(React, P) {
     const h = React.createElement;
-    function Button({ variant = "ghost", size = "sm", loading, style, ...props }) {
+    function Button({ variant = "ghost", size = "sm", loading, style, tooltip, shortcutKeys, ...props }) {
       const iconOnly = size === "icon-xs";
-      return h(P.Button, {
+      const withTip = tooltip && P.Tooltip;
+      const button = h(P.Button, {
         ...props,
         type: props.type || "button",
         variant,
         size: "sm",
         "aria-busy": loading || void 0,
-        style: iconOnly ? { width: 28, height: 28, padding: 0, flexShrink: 0, ...style } : style
+        title: withTip && !props.disabled ? void 0 : tooltip || props.title,
+        style: {
+          borderRadius: "var(--dsw-radius-lg, 16px)",
+          ...iconOnly ? { width: 34, height: 34, padding: 0, flexShrink: 0 } : {},
+          ...variant === "outline" ? { height: 34, borderColor: "var(--dsh-button-outline-color, var(--dsw-alias-border-l3))", boxShadow: "none" } : {},
+          ...style
+        }
       });
+      if (!withTip) return button;
+      return h(P.Tooltip, {
+        label: tooltip,
+        shortcutKeys,
+        side: "bottom",
+        portal: true,
+        disabled: props.disabled || props["aria-expanded"] === true
+      }, button);
     }
     const names = {
       "chevron-down": "IconChevronDownOutlineRegular",
@@ -26,6 +41,8 @@
       "star-full": "IconStarFillRegular",
       star: "IconStarOutlineRegular",
       check: "IconCheckOutlineRegular",
+      mail: "IconMailUnreadOutlineRegular",
+      "mail-read": "IconMailReadOutlineRegular",
       "comment-discussion": "IconNewChatOutlineRegular",
       sparkle: "IconSparkleRegular",
       ellipsis: "IconEllipsisOutlineRegular",
@@ -66,7 +83,7 @@
       return h(P.SegmentedTabs, { value, onChange, className, label: "Miniflux", items: options.map((option) => ({ value: option.id, id: "miniflux-view-" + option.id, panelId: "miniflux-entries", label: option.label })) });
     }
     function Separator() {
-      return h("hr", { style: { margin: "8px 0", border: 0, borderTop: "1px solid var(--dsw-alias-border-l1)" } });
+      return h("hr", { style: { margin: "4px 0", border: 0, borderTop: "1px solid var(--dsw-alias-border-l1)" } });
     }
     return { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator };
   }
@@ -2790,8 +2807,8 @@
       ROOT_SELECTOR + " :where([data-top-spacer], [data-bottom-spacer]) { pointer-events: none; }",
       ROOT_SELECTOR + " :where([data-entry-row]) { border-bottom: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; box-sizing: border-box; height: " + ROW_HEIGHT + "px; min-height: " + ROW_HEIGHT + "px; position: absolute; left: 0; right: 0; overflow: hidden; contain: layout style paint; }",
       ROOT_SELECTOR + ' :where([data-entry-row][data-selected="true"]) { background: var(--dsw-alias-interactive-bg-hover); }',
-      ROOT_SELECTOR + ' :where([data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover, [data-category-toggle]:not(:disabled):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
-      ROOT_SELECTOR + " :where([data-entry-row] > [data-entry-id]) { background: transparent; border: none; color: inherit; cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: 0.125rem; box-sizing: border-box; height: 100%; min-width: 0; padding: 0.625rem 0.75rem; text-align: left; width: 100%; }",
+      ROOT_SELECTOR + ' :where([data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover, [data-sidebar-item]:not([data-selected="true"]):hover) { background: var(--dsw-alias-interactive-bg-hover); }',
+      ROOT_SELECTOR + " :where([data-entry-row] > [data-entry-id]) { background: transparent; border: none; color: inherit; cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: 0.125rem; box-sizing: border-box; height: 100%; min-width: 0; padding: 0.625rem 16px; text-align: left; width: 100%; }",
       ROOT_SELECTOR + ' :where([data-entry-row][data-has-notice="true"] > [data-entry-id]) { padding-right: 1.75rem; }',
       ROOT_SELECTOR + " :where([data-entry-title]) { color: var(--dsw-alias-label-primary); font-weight: 500; overflow-wrap: anywhere; line-height: 20px; max-height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }",
       ROOT_SELECTOR + ' :where([data-entry-id]:not([data-entry-status="unread"]) [data-entry-title]) { color: var(--dsw-alias-label-tertiary); }',
@@ -2801,8 +2818,6 @@
       ROOT_SELECTOR + " :where([data-entry-read-status]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); white-space: nowrap; }",
       ROOT_SELECTOR + " :where([data-entry-status-slot]) { display: inline-flex; flex-shrink: 0; width: 12px; height: 12px; }",
       ROOT_SELECTOR + " :where([data-entry-warning]) { position: absolute; right: 6px; top: 10px; width: 16px; height: 16px; overflow: hidden; color: var(--dsw-alias-label-tertiary); }",
-      ROOT_SELECTOR + ' :where(input[data-control="search"])::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }',
-      ROOT_SELECTOR + ' :where(input[data-control="search"]):focus-visible { outline: 1px solid var(--dsw-alias-state-business-primary); outline-offset: -1px; border-color: var(--dsw-alias-state-business-primary); }',
       BODY_SELECTOR + " { font-size: 1.0625rem; line-height: 1.7; }",
       BODY_SELECTOR + " :where(p, ul, ol, dl, blockquote, pre, table, figure, hr, h1, h2, h3, h4, h5, h6) { margin: 0 0 0.9em; }",
       BODY_SELECTOR + " :where(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; margin-top: 1.3em; }",
@@ -2832,6 +2847,7 @@
       BODY_SELECTOR + " :where([data-image]) { color: var(--dsw-alias-label-tertiary); font-style: italic; }",
       BODY_SELECTOR + " :where(a[data-href]) { color: var(--dsw-alias-state-business-primary); cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 0.2em; }",
       BODY_SELECTOR + " :where(a[data-href]:hover) { text-decoration-color: currentColor; }",
+      BODY_SELECTOR + " > :where(:first-child) { margin-top: 0; }",
       BODY_SELECTOR + " > :where(:last-child) { margin-bottom: 0; }"
     ].join("\n");
     function ReaderStyles() {
@@ -2900,22 +2916,23 @@
       }
       return total;
     };
-    const BADGE_STYLE = { color: T.muted, flexShrink: 0, fontVariantNumeric: "tabular-nums", fontWeight: 400 };
+    const BADGE_STYLE = { color: T.muted, fontSize: 13, flexShrink: 0, fontVariantNumeric: "tabular-nums", fontWeight: 400 };
     const unreadBadge = (count, hint, formatCount) => count > 0 ? jsx("span", { "data-unread-count": String(count), title: hint || L.unread, style: BADGE_STYLE, children: formatCount(count) }, "count") : null;
     const sidebarButton = (selected, extra = {}) => ({
       ...row({ width: "100%", justifyContent: "space-between", minWidth: 0 }),
       // Unselected rows get their hover background from the reader stylesheet.
       ...selected ? { background: T.rowActive } : {},
       border: "none",
-      borderRadius: "0.375rem",
+      borderRadius: "var(--dsw-radius-lg, 16px)",
+      minHeight: 32,
       color: "inherit",
       cursor: "pointer",
       font: "inherit",
-      padding: "0.25rem 0.5rem",
+      padding: "4px 8px",
       textAlign: "left",
       ...extra
     });
-    const FEED_BUTTON = sidebarButton(false, { padding: "0.25rem 0.5rem 0.25rem 1.25rem" });
+    const FEED_BUTTON = sidebarButton(false, { padding: "4px 8px 4px 36px" });
     const FEED_BUTTON_MUTED = { ...FEED_BUTTON, color: T.muted };
     const FEED_BUTTON_SELECTED = sidebarButton(true, { padding: FEED_BUTTON.padding });
     const SIDEBAR_LABEL = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 };
@@ -2962,6 +2979,19 @@
             jsxs("div", {
               style: row({ gap: 0, minWidth: 0 }),
               children: [
+                jsx(Button, {
+                  type: "button",
+                  variant: "ghost",
+                  size: "icon-xs",
+                  "data-category-toggle": String(category.id),
+                  "aria-expanded": open,
+                  "aria-label": (open ? L.collapse : L.expand) + " " + category.title,
+                  title: (open ? L.collapse : L.expand) + " " + category.title,
+                  disabled: childrenFeeds.length === 0,
+                  onClick: toggle,
+                  style: { width: 24, height: 32, color: T.muted, visibility: childrenFeeds.length ? "visible" : "hidden" },
+                  children: jsx(Codicon, { name: open ? "chevron-down" : "chevron-right", size: 12 })
+                }, "toggle"),
                 jsxs(
                   "button",
                   {
@@ -2971,23 +3001,11 @@
                     "data-selected": selected ? "true" : "false",
                     "aria-current": selected ? "true" : void 0,
                     title: category.title,
-                    style: sidebarButton(selected, { fontWeight: 600 }),
+                    style: sidebarButton(selected, { flex: 1, paddingLeft: 0, gap: 4, fontWeight: 600 }),
                     children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint, formatCount)]
                   },
                   "head"
-                ),
-                jsx("button", {
-                  type: "button",
-                  "data-category-toggle": String(category.id),
-                  "aria-expanded": open,
-                  "aria-label": (open ? L.collapse : L.expand) + " " + category.title,
-                  title: (open ? L.collapse : L.expand) + " " + category.title,
-                  disabled: childrenFeeds.length === 0,
-                  onClick: toggle,
-                  // After the name in DOM order, so the category itself stays its block's first control.
-                  style: { background: "transparent", border: "none", borderRadius: "0.375rem", color: T.muted, cursor: childrenFeeds.length ? "pointer" : "default", display: "inline-flex", flexShrink: 0, padding: "0.25rem 0.375rem", visibility: childrenFeeds.length ? "visible" : "hidden" },
-                  children: jsx(Codicon, { name: open ? "chevron-down" : "chevron-right", size: 12 })
-                }, "toggle")
+                )
               ]
             }, "head-row"),
             open ? jsx("div", { "data-category-feeds": String(category.id), children: childrenFeeds.map((feed) => renderSidebarFeedRow(feed, selectedFeed, Boolean(feed.hide_globally || category.hide_globally), actions, formatCount)) }, "feeds") : null
@@ -3044,7 +3062,6 @@
             borderRight: "1px solid " + T.border,
             display: "flex",
             flexDirection: "column",
-            gap: "0.5rem",
             minWidth: 0,
             minHeight: 0,
             overflow: "hidden"
@@ -3052,15 +3069,15 @@
           children: [
             // Both parts reserve the same stable scrollbar gutter, so the filter and the rows share
             // one content width whether or not the subscriptions overflow. The header never scrolls;
-            // its small bottom padding (taken from the gap) keeps a focus ring inside its clip.
+            // its small bottom padding keeps a focus ring inside its clip.
             jsx("div", {
               "data-sidebar-filter": "true",
-              style: { flexShrink: 0, overflow: "hidden", scrollbarGutter: "stable", padding: "0.75rem 0.75rem 0.25rem" },
+              style: { flexShrink: 0, overflow: "hidden", scrollbarGutter: "stable", padding: "16px 16px 6px" },
               children: jsx(ViewSwitcher, { view, onChange: actions.setView, fullWidth: true })
             }, "views"),
             jsxs("div", {
               "data-sidebar-subscriptions": "true",
-              style: { display: "flex", flexDirection: "column", gap: "0.5rem", flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", padding: "0 0.75rem 0.75rem" },
+              style: { display: "flex", flexDirection: "column", gap: "0.5rem", flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", scrollbarGutter: "stable", padding: "0 16px 12px" },
               children: [
                 jsx(
                   "button",
@@ -3118,7 +3135,8 @@
           "data-action": action,
           "data-pending": busy ? "true" : "false",
           "aria-label": label,
-          title: held ? L.bulkHoldTooltip : label,
+          tooltip: held ? L.bulkHoldTooltip : label,
+          shortcutKeys: action === "toggle-read" ? ["M"] : ["S"],
           "aria-pressed": pressed,
           disabled: busy || blocked,
           onClick: (event) => {
@@ -3888,7 +3906,17 @@
           else if (id === "settings") actions.openSettings();
           else actions.toggleShortcuts();
         },
-        anchor: jsx(Button, { variant: "ghost", size: "icon-xs", "data-control": "more", "aria-label": L.more, title: L.more, onClick: () => setOpen(!open), children: jsx(Codicon, { name: "ellipsis", size: 16 }) })
+        anchor: jsx(Button, {
+          variant: "ghost",
+          size: "icon-xs",
+          "data-control": "more",
+          "aria-label": L.more,
+          "aria-haspopup": "menu",
+          "aria-expanded": open,
+          tooltip: L.more,
+          onClick: () => setOpen(!open),
+          children: jsx(Codicon, { name: "ellipsis", size: 16 })
+        })
       }) });
     }
     function MarkAllReadControl({ state, actions }) {
@@ -3900,7 +3928,7 @@
         variant: "ghost",
         size: "sm",
         "data-action": "mark-all-read",
-        style: { height: "auto", minHeight: "1.75rem", whiteSpace: "normal" },
+        style: { height: "auto", minHeight: "1.75rem", paddingInline: 0, whiteSpace: "normal" },
         loading: pending,
         disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
         title,
@@ -4031,53 +4059,37 @@
         applied.current = normalizeSearch(next);
         if (typeof onSearch === "function") onSearch(next);
       };
-      return jsxs("div", {
-        style: { position: "relative", display: "flex", alignItems: "center", minWidth: 0 },
-        children: [
-          jsx("span", { "aria-hidden": true, style: { position: "absolute", left: "0.5rem", display: "inline-flex", color: T.muted, pointerEvents: "none" }, children: jsx(Codicon, { name: "search", size: 12 }) }, "icon"),
-          jsx("input", {
-            type: "search",
-            "data-control": "search",
-            value: text,
-            placeholder: L.searchPlaceholder,
-            "aria-label": L.search,
-            maxLength: MAX_SEARCH_CHARS,
-            spellCheck: false,
-            onChange: (event) => edit(event.target.value),
-            onCompositionStart: () => {
-              composingRef.current = true;
-              setComposing(true);
-            },
-            onCompositionEnd: (event) => {
-              composingRef.current = false;
-              edit(event.currentTarget.value);
-              setComposing(false);
-            },
-            onKeyDown: (event) => {
-              if (composingRef.current || event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
-              if (event.key === "Enter") {
-                event.preventDefault();
-                apply(event.currentTarget.value);
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                if (text) apply("");
-                else event.currentTarget.blur();
-              }
-            },
-            style: {
-              width: "100%",
-              minWidth: 0,
-              boxSizing: "border-box",
-              font: "inherit",
-              fontSize: "0.8125rem",
-              padding: "0.25rem 0.5rem 0.25rem 1.625rem",
-              border: "1px solid " + T.border,
-              borderRadius: "0.375rem",
-              background: T.surface,
-              color: "var(--dsw-alias-label-primary)"
-            }
-          }, "input")
-        ]
+      return jsx(P.Input, {
+        className: "mf-search",
+        icon: jsx(Codicon, { name: "search", size: 16 }),
+        type: "search",
+        "data-control": "search",
+        value: text,
+        placeholder: L.searchPlaceholder,
+        "aria-label": L.search,
+        maxLength: MAX_SEARCH_CHARS,
+        spellCheck: false,
+        onChange: (event) => edit(event.target.value),
+        onCompositionStart: () => {
+          composingRef.current = true;
+          setComposing(true);
+        },
+        onCompositionEnd: (event) => {
+          composingRef.current = false;
+          edit(event.currentTarget.value);
+          setComposing(false);
+        },
+        onKeyDown: (event) => {
+          if (composingRef.current || event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            apply(event.currentTarget.value);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            if (text) apply("");
+            else event.currentTarget.blur();
+          }
+        }
       });
     }
     function ShortcutsPanel({ actions }) {
@@ -4103,12 +4115,15 @@
         children: [
           jsxs("div", { style: row({ justifyContent: "space-between", marginBottom: "0.25rem" }), children: [
             jsx("span", { style: { fontWeight: 600 }, children: L.shortcuts }, "title"),
-            jsx(Button, { type: "button", variant: "ghost", size: "icon-xs", "aria-label": L.dismiss, title: L.dismiss, onClick: actions.toggleShortcuts, children: jsx(Codicon, { name: "close", size: 12 }) }, "close")
+            jsx(Button, { type: "button", variant: "ghost", size: "icon-xs", "aria-label": L.dismiss, tooltip: L.dismiss, shortcutKeys: ["Esc"], onClick: actions.toggleShortcuts, children: jsx(Codicon, { name: "close", size: 12 }) }, "close")
           ] }, "head"),
           jsx("dl", {
             style: { display: "grid", gridTemplateColumns: "auto 1fr", gap: "0.125rem 0.75rem", margin: 0 },
             children: L.shortcutList.flatMap(([keys, label]) => [
-              jsx("dt", { style: { color: T.muted, fontFamily: "var(--ds-font-family-code)", whiteSpace: "nowrap" }, children: keys }, "k-" + keys),
+              jsx("dt", {
+                style: { color: T.muted, fontFamily: "var(--ds-font-family-code)", whiteSpace: "nowrap" },
+                children: P.ShortcutKeys ? jsx(P.ShortcutKeys, { keys: [keys] }) : keys
+              }, "k-" + keys),
               jsx("dd", { style: { margin: 0 }, children: label }, "d-" + keys)
             ])
           }, "list")
@@ -4124,13 +4139,13 @@
           style: {
             display: "flex",
             flexDirection: "column",
-            gap: "0.25rem",
+            gap: 8,
             minWidth: 0,
             borderBottom: "1px solid " + T.border,
-            padding: "0.75rem 0.75rem 0.5rem"
+            padding: "16px 16px 8px"
           },
           children: [
-            jsxs("div", { "data-toolbar-row": "search", style: { ...toolbarRow, gridTemplateColumns: "minmax(0, 1fr) auto auto", gap: "0.25rem" }, children: [
+            jsxs("div", { "data-toolbar-row": "search", style: { ...toolbarRow, gridTemplateColumns: "minmax(0, 1fr) auto auto" }, children: [
               typeof actions.setSearch === "function" ? jsx(SearchBox, { value: state.search || "", onSearch: actions.setSearch, onDraft: actions.setSearchDraft }, "search-" + state.scopeGeneration) : jsx("span", {}, "no-search"),
               jsx(Button, {
                 type: "button",
@@ -4138,10 +4153,11 @@
                 size: "icon-xs",
                 "data-control": "refresh",
                 "aria-label": state.refreshing ? L.refreshing : L.refresh,
-                title: state.refreshing ? L.refreshing : L.refresh,
+                tooltip: state.refreshing ? L.refreshing : L.refresh,
+                shortcutKeys: ["R"],
                 loading: Boolean(state.refreshing),
                 onClick: actions.refresh,
-                children: jsx(Codicon, { name: "refresh", size: 14, spinning: Boolean(state.refreshing) })
+                children: state.refreshing && P.StateDot ? jsx(P.StateDot, { state: "ongoing", size: 14 }) : jsx(Codicon, { name: "refresh", size: 14, spinning: Boolean(state.refreshing) })
               }, "refresh"),
               jsx(MoreMenu, { state, actions }, "more")
             ] }, "search"),
@@ -4234,7 +4250,7 @@
       } else if (state.status === "unconfigured") {
         body = jsxs("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", flex: 1 }, children: [
           jsx(EmptyState, { title: L.notConfigured, description: state.error || "" }, "unconfigured"),
-          actions.openSettings ? jsx(Button, { variant: "secondary", size: "sm", onClick: actions.openSettings, style: { marginBottom: 24 }, children: L.settings }, "settings") : null
+          actions.openSettings ? jsx(Button, { variant: "outline", size: "sm", onClick: actions.openSettings, style: { marginBottom: 24 }, children: L.settings }, "settings") : null
         ] }, "unconfigured");
       } else if (state.entries.length === 0 && !(state.exhausted === false && state.lastScannedCursor)) {
         body = state.search ? jsx(EmptyState, { title: L.noMatches(state.search) }, "no-matches") : jsx(EmptyState, { title: L.emptyList }, "empty");
@@ -4320,7 +4336,7 @@
         "data-article-summary": status,
         role: "status",
         "aria-busy": status === "working" ? "true" : void 0,
-        style: { border: "1px solid " + T.border, borderRadius: "0.5rem", display: "flex", flexDirection: "column", gap: "0.5rem", padding: "0.875rem 1rem", minWidth: 0 },
+        style: { border: "1px solid " + T.border, borderRadius: "var(--dsw-radius-xl, 20px)", display: "flex", flexDirection: "column", gap: "0.5rem", padding: "0.875rem 1rem", minWidth: 0 },
         children: [
           jsxs("div", {
             style: row({ flexWrap: "wrap", gap: "0.25rem", minWidth: 0 }),
@@ -4416,17 +4432,17 @@
         "handoff-fallback"
       );
     }
-    const ARTICLE_COLUMN = { display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0, width: "100%", maxWidth: "46rem", margin: "0 auto", paddingBlockStart: "0.25rem" };
+    const ARTICLE_COLUMN = { display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0, width: "100%", maxWidth: "46rem", margin: "0 auto" };
     function articleHeader(entry) {
       const published = entry.published_at ? formatDateTime(entry.published_at) : "";
       const minutes = Number.isSafeInteger(entry.reading_time) && entry.reading_time > 0 ? entry.reading_time : 0;
       return [
-        jsx("h1", { style: { fontSize: "1.375rem", lineHeight: 1.3, margin: 0, fontWeight: 600, overflowWrap: "anywhere" }, children: entry.title || L.untitled }, "title"),
+        jsx("h1", { style: { fontSize: "1.375rem", lineHeight: "34px", margin: 0, fontWeight: 600, overflowWrap: "anywhere" }, children: entry.title || L.untitled }, "title"),
         jsxs(
           "div",
           {
             "data-article-meta": "true",
-            style: { color: T.muted, display: "flex", flexWrap: "wrap", fontSize: "0.8125rem", gap: "0.25rem 0.75rem", minWidth: 0, overflowWrap: "anywhere" },
+            style: { color: T.muted, display: "flex", flexWrap: "wrap", fontSize: "0.8125rem", gap: 8, minWidth: 0, overflowWrap: "anywhere" },
             children: [
               jsx("span", { children: entry.feed_title }, "feed"),
               entry.author ? jsx("span", { children: entry.author }, "author") : null,
@@ -4454,7 +4470,7 @@
       showShortcuts = false,
       actions,
       narrow = false,
-      locale: _locale
+      locale
     }) {
       const regionRef = useRef(null);
       const parsedBody = useMemo(
@@ -4487,6 +4503,7 @@
         body = jsx(EmptyState, { title: L.noSelection }, "empty");
       } else {
         const sourceUrl = safeHref(article.url);
+        const actionStyle = { minWidth: locale === "zh" ? 72 : 116, paddingInline: 8, borderColor: "var(--dsw-alias-border-l2)" };
         body = jsxs(
           "article",
           {
@@ -4501,7 +4518,7 @@
                   "data-article-toolbar": "true",
                   role: "group",
                   "aria-label": L.articleActions,
-                  style: row({ flexWrap: "wrap", gap: "0.125rem", minWidth: 0 }),
+                  style: row({ flexWrap: "wrap", minWidth: 0 }),
                   children: [
                     typeof actions.setRead === "function" ? jsx(EntryActions, { entry: article, pending, actions, held: bulkHold }, "state-actions") : null,
                     sourceUrl ? jsx(Button, {
@@ -4510,31 +4527,37 @@
                       size: "icon-xs",
                       "data-action": "open-original",
                       "aria-label": L.openOriginal,
-                      title: L.openOriginal,
+                      tooltip: L.openOriginal,
+                      shortcutKeys: ["V"],
                       onClick: () => actions.openExternal(sourceUrl),
                       children: actionIcon("link-external")
                     }, "original") : null,
-                    jsxs(Button, {
-                      type: "button",
-                      variant: "ghost",
-                      size: "sm",
-                      "data-action": "summarize",
-                      disabled: handoffWorking || Boolean(articleSummary),
-                      loading: handoffWorking || Boolean(articleSummary && articleSummary.status === "working"),
-                      title: articleSummary && articleSummary.status !== "working" ? L.summaryDismissFirst : void 0,
-                      onClick: () => actions.handoff("summarize"),
-                      children: [jsx(Codicon, { name: "sparkle", size: 14 }, "icon"), L.summarize]
-                    }, "summarize"),
-                    jsxs(Button, {
-                      type: "button",
-                      variant: "ghost",
-                      size: "sm",
-                      "data-action": "discuss",
-                      disabled: handoffWorking,
-                      loading: handoffWorking,
-                      onClick: () => actions.handoff("discuss"),
-                      children: [jsx(Codicon, { name: "comment-discussion", size: 14 }, "icon"), L.discuss]
-                    }, "discuss")
+                    jsxs("div", {
+                      style: row({ flexWrap: "wrap", marginInlineStart: "auto", minWidth: 0 }),
+                      children: [
+                        jsxs(Button, {
+                          type: "button",
+                          variant: "outline",
+                          style: actionStyle,
+                          "data-action": "summarize",
+                          disabled: handoffWorking || Boolean(articleSummary),
+                          loading: handoffWorking || Boolean(articleSummary && articleSummary.status === "working"),
+                          title: articleSummary && articleSummary.status !== "working" ? L.summaryDismissFirst : void 0,
+                          onClick: () => actions.handoff("summarize"),
+                          children: [jsx(Codicon, { name: "sparkle", size: 14 }, "icon"), L.summarize]
+                        }, "summarize"),
+                        jsxs(Button, {
+                          type: "button",
+                          variant: "outline",
+                          style: actionStyle,
+                          "data-action": "discuss",
+                          disabled: handoffWorking,
+                          loading: handoffWorking,
+                          onClick: () => actions.handoff("discuss"),
+                          children: [jsx(Codicon, { name: "comment-discussion", size: 14 }, "icon"), L.discuss]
+                        }, "discuss")
+                      ]
+                    }, "handoff")
                   ]
                 },
                 "actions"
@@ -4556,7 +4579,7 @@
           role: "region",
           "aria-label": L.articleLabel,
           tabIndex: -1,
-          style: { minWidth: 0, overflow: "auto", padding: "1rem 1.25rem" },
+          style: { boxSizing: "border-box", minWidth: 0, overflow: "auto", padding: "16px 24px" },
           children: [narrow ? jsx(BackToList, { actions, showShortcuts }, "back") : null, body]
         },
         "article-region"
@@ -5269,7 +5292,7 @@
       connection: "Miniflux connection",
       baseUrl: "Server address",
       apiKeyEnv: "Credential reference",
-      token: "Miniflux API token",
+      token: "API token",
       advanced: "Advanced connection options",
       tokenHelp: "Leave blank to keep the saved token",
       tokenPlaceholder: "Enter API token",
@@ -5341,7 +5364,7 @@
       connection: "Miniflux \u8FDE\u63A5",
       baseUrl: "\u670D\u52A1\u5668\u5730\u5740",
       apiKeyEnv: "\u51ED\u636E\u540D\u79F0",
-      token: "Miniflux API \u4EE4\u724C",
+      token: "API \u4EE4\u724C",
       advanced: "\u9AD8\u7EA7\u8FDE\u63A5\u9009\u9879",
       tokenHelp: "\u7559\u7A7A\u4FDD\u7559\u5DF2\u4FDD\u5B58\u7684\u4EE4\u724C",
       tokenPlaceholder: "\u8F93\u5165 API \u4EE4\u724C",
@@ -5513,7 +5536,7 @@
         )
       });
     }
-    function Editor({ info, form, api, host, storeCredential, current, memory, labels: L }) {
+    function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
       const snapshot = useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot());
       const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
         base: settingsValue(snapshot.value),
@@ -5828,7 +5851,7 @@
       const resultError = ["keyFailed", "destinationUnconfirmed"].includes(result?.key) || result?.connection && !["connected", "testing"].includes(result.connection);
       return h(
         "section",
-        { ref: section, className: "mf-settings", "aria-label": L.title, "data-miniflux-settings": true },
+        { ref: section, lang, className: "mf-settings", "aria-label": L.title, "data-miniflux-settings": true },
         h(
           "form",
           { noValidate: true, onSubmit: save, className: "mf-settings-form" },
@@ -5852,74 +5875,64 @@
             notice && notice !== "conflict" && h("p", { role: ["restored", "connectionChanged"].includes(notice) ? "status" : "alert", className: "mf-settings-notice" }, L[notice]),
             h(
               "section",
-              { className: "mf-settings-group", "aria-labelledby": `${prefix}-connection` },
-              h("h2", { id: `${prefix}-connection` }, L.connection),
+              { className: "mf-settings-group", "aria-label": L.connection },
+              input("baseUrl", { type: "url", placeholder: info.baseUrl || "https://miniflux.example.org", maxLength: 2048, autoComplete: "url" }),
+              field(
+                L.token,
+                "token",
+                h(P.Input, {
+                  ...attrs("token"),
+                  className: "mf-settings-input",
+                  type: "password",
+                  value: editor.token,
+                  onChange: (event) => edit({ token: event.target.value }, "token"),
+                  disabled: !!busy || !writable || tokenReadOnly,
+                  placeholder: tokenConfigured ? L.tokenHelp : L.tokenPlaceholder,
+                  autoComplete: "new-password",
+                  spellCheck: false,
+                  maxLength: 4096
+                }),
+                h("span", { id: `${prefix}-token-status`, role: "status", className: "mf-settings-token-state" }, h(P.Tag, { tone: tokenConfigured ? "neutral" : "quiet" }, tokenStatus))
+              ),
+              legacy && h("p", null, L.legacy),
               h(
-                "div",
-                { className: "mf-settings-fields" },
-                input("baseUrl", { type: "url", placeholder: info.baseUrl || "https://miniflux.example.org", maxLength: 2048, autoComplete: "url" }),
-                field(
-                  L.token,
-                  "token",
-                  h(P.Input, {
-                    ...attrs("token"),
-                    className: "mf-settings-input",
-                    type: "password",
-                    value: editor.token,
-                    onChange: (event) => edit({ token: event.target.value }, "token"),
-                    disabled: !!busy || !writable || tokenReadOnly,
-                    placeholder: tokenConfigured ? L.tokenHelp : L.tokenPlaceholder,
-                    autoComplete: "new-password",
-                    spellCheck: false,
-                    maxLength: 4096
-                  }),
-                  h("span", { id: `${prefix}-token-status`, role: "status", className: "mf-settings-token-state" }, h(P.Tag, { tone: tokenConfigured ? "neutral" : "quiet" }, tokenStatus))
-                ),
-                legacy && h("p", null, L.legacy),
-                h(
-                  "details",
-                  { ref: advanced },
-                  h("summary", null, L.advanced),
-                  input("apiKeyEnv", { maxLength: 128, spellCheck: false }),
-                  prepareKey && h("p", null, L.newRefHelp)
-                )
+                "details",
+                { ref: advanced },
+                h("summary", null, L.advanced),
+                input("apiKeyEnv", { maxLength: 128, spellCheck: false }),
+                prepareKey && h("p", null, L.newRefHelp)
               )
             ),
             h(
               "section",
-              { className: "mf-settings-group", "aria-labelledby": `${prefix}-summary` },
-              h("h2", { id: `${prefix}-summary` }, L.summary),
-              h(
-                "div",
-                { className: "mf-settings-fields" },
-                field(
-                  L.summaryModel,
-                  "summaryModel",
-                  h(ModelPicker, {
-                    ...attrs("summaryModel"),
-                    items: modelItems,
-                    value: selected,
-                    label: selectedLabel,
-                    disabled: !!busy || !writable,
-                    onChange: (value) => {
-                      const specific = value.startsWith("[") ? JSON.parse(value) : null;
-                      edit({ draft: {
-                        ...editorRef.current.draft,
-                        summaryMode: specific ? "model" : value,
-                        summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel
-                      } }, "summaryModel");
-                    }
-                  }),
-                  button(L.modelRefresh, () => setRefresh((n) => n + 1), { size: "sm", className: "mf-settings-refresh", disabled: !!busy || catalog.status === "loading" || catalog.refreshing })
-                ),
-                catalog.status !== "ready" ? h("p", { role: "status" }, catalog.status === "loading" ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError) : editor.draft.summaryMode === "default" ? h("p", { "data-summary-default-model": true }, L.current, ": ", modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`) : editor.draft.summaryMode === "model" && h(
-                  "p",
-                  { role: "status", className: selectedUnavailable ? "mf-settings-error" : void 0 },
-                  selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`
-                ),
-                catalog.status === "ready" && !groups.length && h("p", null, L.modelEmpty),
-                catalog.value?.failures?.length > 0 && h("p", { role: "status" }, L.modelFailures, " ", catalog.value.failures.map((group) => group.name).join(", "))
-              )
+              { className: "mf-settings-group", "aria-label": L.summary },
+              field(
+                L.summaryModel,
+                "summaryModel",
+                h(ModelPicker, {
+                  ...attrs("summaryModel"),
+                  items: modelItems,
+                  value: selected,
+                  label: selectedLabel,
+                  disabled: !!busy || !writable,
+                  onChange: (value) => {
+                    const specific = value.startsWith("[") ? JSON.parse(value) : null;
+                    edit({ draft: {
+                      ...editorRef.current.draft,
+                      summaryMode: specific ? "model" : value,
+                      summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel
+                    } }, "summaryModel");
+                  }
+                }),
+                button(L.modelRefresh, () => setRefresh((n) => n + 1), { size: "sm", className: "mf-settings-refresh", disabled: !!busy || catalog.status === "loading" || catalog.refreshing })
+              ),
+              catalog.status !== "ready" ? h("p", { role: "status" }, catalog.status === "loading" ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError) : editor.draft.summaryMode === "default" ? h("p", { "data-summary-default-model": true }, L.current, ": ", modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`) : editor.draft.summaryMode === "model" && h(
+                "p",
+                { role: "status", className: selectedUnavailable ? "mf-settings-error" : void 0 },
+                selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`
+              ),
+              catalog.status === "ready" && !groups.length && h("p", null, L.modelEmpty),
+              catalog.value?.failures?.length > 0 && h("p", { role: "status" }, L.modelFailures, " ", catalog.value.failures.map((group) => group.name).join(", "))
             )
           ),
           h(
@@ -5928,7 +5941,6 @@
             h(
               "div",
               { className: "mf-settings-action-buttons" },
-              h(P.Button, { type: "submit", variant: "primary", className: "mf-settings-save", disabled: !!busy || dirty && !writable || conflict }, busy === "save" ? L.saving : busy === "test" ? L.testing : L.save),
               h(
                 "div",
                 { role: resultError ? "alert" : "status", className: `mf-settings-result${resultError ? " mf-settings-error" : ""}`, "data-connection-result": result?.connection },
@@ -5941,7 +5953,8 @@
                   result.connection && h("p", null, result.connection === "connected" ? "\u2713 " : "", L[result.connection], result.target && h("span", { className: "mf-settings-target" }, result.target))
                 ) : dirty && h("span", { className: "mf-settings-dirty" }, L.dirty)
               ),
-              dirty && button(L.discard, () => setConfirm(true), { className: "mf-settings-discard" })
+              dirty && button(L.discard, () => setConfirm(true), { className: "mf-settings-discard" }),
+              h(P.Button, { type: "submit", variant: "primary", className: "mf-settings-save", disabled: !!busy || dirty && !writable || conflict }, busy === "save" ? L.saving : busy === "test" ? L.testing : L.save)
             )
           )
         ),
@@ -5973,7 +5986,8 @@
       return h(Editor, { ...props, info, form });
     }
     return function SettingsPage({ api, forms, host, storeCredential, current = () => true, memory, locale = "en" }) {
-      const L = settingsCopy[locale.startsWith("zh") ? "zh" : "en"];
+      const lang = locale.startsWith("zh") ? "zh" : "en";
+      const L = settingsCopy[lang];
       const [state, setState] = useState({});
       const [version, setVersion] = useState(0);
       useEffect(() => {
@@ -5994,7 +6008,7 @@
         h("p", null, state.error ? L.loadError : L.loading),
         state.error && h(P.Button, { variant: "outline", onClick: () => setVersion((n) => n + 1) }, L.retry)
       );
-      return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L });
+      return h(Ready, { info: state.info, forms, api, host, storeCredential, current, memory, labels: L, lang });
     };
   }
 
@@ -6074,7 +6088,85 @@
   }
 
   // src/client/styles.css
-  var styles_default = '[data-plugin="dsh-miniflux-reader"] {\n  width: 100%; min-width: 0; overflow: hidden;\n  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);\n  font-size: 14px; line-height: 1.5;\n}\n[data-plugin="dsh-miniflux-reader"] [data-selectable-text],\n[data-plugin="dsh-miniflux-reader"] [data-article-body] { user-select: text; }\n[data-plugin="dsh-miniflux-reader"] :focus-visible {\n  outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px;\n}\n[data-plugin="dsh-miniflux-reader"] [data-region] { min-height: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-region="list"] { overscroll-behavior: contain; }\n[data-plugin="dsh-miniflux-reader"] [data-region="article"] { scrollbar-gutter: stable; }\n[data-plugin="dsh-miniflux-reader"] input { color: inherit; font: inherit; }\n[data-plugin="dsh-miniflux-reader"] .miniflux-scope-menu { max-width: 100%; min-width: 0; }\n[data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: miniflux-reader-spin 1s linear infinite; }\n@keyframes miniflux-reader-spin { to { transform: rotate(360deg); } }\n@media (prefers-reduced-motion: reduce) {\n  [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: none; }\n}\n.mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }\n.mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }\n.mf-settings h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }\n.mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }\n.mf-settings-group, .mf-settings-fields { min-width: 0; }\n.mf-settings .mf-settings-refresh { height: 28px; padding: 0 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }\n.mf-settings details { padding-top: 6px; }\n.mf-settings summary { cursor: pointer; width: fit-content; color: var(--dsw-alias-label-secondary); padding: 6px 0; font-size: 12px; line-height: 18px; min-height: 30px; box-sizing: border-box; }\n.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 12px 0; }\n.mf-settings-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }\n.mf-settings-field label { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }\n.mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }\n.mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; background: var(--dsw-alias-bg-layer-3); }\n.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; font: inherit; font-size: 13px; line-height: 1.5; }\n.mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }\n.mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }\n.mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }\n.mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 12px; justify-content: space-between; gap: 12px; border: .5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: inherit; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; }\n.mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }\n/* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */\n.mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }\n.mf-settings-model-menu [data-model-provider] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }\n.mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }\n.mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }\n.mf-settings p + p { margin-top: 4px; }\n.mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }\n.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); padding: 12px; }\n.mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }\n.mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }\n.mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }\n.mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }\n.mf-settings-diff dt { font-weight: 500; }\n.mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-actions { padding-top: 16px; }\n.mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }\n.mf-settings-discard { margin-inline-start: auto; }\n.mf-settings .mf-settings-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }\n@media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }\n.mf-settings-confirm { max-width: 440px; }\n@media (max-width: 767px) {\n  .mf-settings button, .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }\n}\n';
+  var styles_default = `[data-plugin="dsh-miniflux-reader"] {
+  width: 100%; min-width: 0; overflow: hidden;
+  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);
+  font-size: 14px; line-height: 1.5;
+}
+[data-plugin="dsh-miniflux-reader"] [data-selectable-text],
+[data-plugin="dsh-miniflux-reader"] [data-article-body] { user-select: text; }
+/* DSH's default 4px inset also positions the sliding tab indicator. */
+[data-plugin="dsh-miniflux-reader"] [data-sidebar-filter] [role="tab"] { height: 26px; }
+[data-plugin="dsh-miniflux-reader"] [data-sidebar-item]:focus-visible,
+[data-plugin="dsh-miniflux-reader"] [data-entry-id]:focus-visible { outline-offset: -2px; }
+[data-plugin="dsh-miniflux-reader"] .mf-search { box-sizing: border-box; min-width: 0; height: 34px; border-radius: var(--dsw-radius-lg, 16px); }
+/* DSH Input draws the search focus ring on its wrapper. */
+[data-plugin="dsh-miniflux-reader"] :focus-visible:where(:not(input)) {
+  outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px;
+}
+[data-plugin="dsh-miniflux-reader"] [data-region] { min-height: 0; }
+[data-plugin="dsh-miniflux-reader"] [data-region="list"] { overscroll-behavior: contain; }
+[data-plugin="dsh-miniflux-reader"] .miniflux-scope-menu { max-width: 100%; min-width: 0; }
+[data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: miniflux-reader-spin 1s linear infinite; }
+@keyframes miniflux-reader-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-plugin="dsh-miniflux-reader"] [data-spinning="true"] { animation: none; }
+}
+.mf-connection { display: grid; place-items: center; height: 100%; color: var(--dsw-alias-label-tertiary); }
+.mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
+.mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.mf-settings-group { min-width: 0; }
+.mf-settings .mf-settings-refresh { height: 20px; padding: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.mf-settings summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; min-height: 32px; }
+.mf-settings summary::after { content: ''; flex: none; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg) translate(-1px, -1px); }
+.mf-settings details[open] > summary::after { transform: rotate(225deg); }
+.mf-settings-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; padding: 8px 0; }
+.mf-settings-group > .mf-settings-field:first-child { padding-top: 0; }
+/* Leave room for the host's sticky headers and the field label on validation focus. */
+.mf-settings [data-field][aria-invalid=true] { scroll-margin-block-start: 10em; }
+.mf-settings-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.mf-settings-field label { flex: 1 1 min-content; min-width: 0; line-height: 20px; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }
+.mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }
+.mf-settings .mf-settings-input, .mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; background: var(--dsw-alias-bg-layer-3); }
+.mf-settings button, .mf-settings .mf-settings-input { border-radius: var(--dsw-radius-lg, 16px); }
+.mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; padding-inline: 0; font: inherit; font-size: 14px; line-height: 1.5; }
+.mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
+.mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }
+.mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }
+.mf-settings .mf-settings-model-trigger { padding-inline: 11px 8px; justify-content: space-between; gap: 12px; border: 1px solid var(--dsw-alias-border-l4); box-shadow: none; color: inherit; font: inherit; text-align: left; }
+.mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }
+/* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */
+.mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }
+.mf-settings-model-menu [data-model-provider] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
+.mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.mf-settings p + p { margin-top: 4px; }
+.mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }
+.mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xl, 20px); padding: 12px; }
+.mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
+.mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }
+.mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+.mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
+.mf-settings-diff dt { font-weight: 500; }
+.mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }
+.mf-settings-actions { padding-top: 16px; }
+.mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.mf-settings-result:empty { flex-basis: 0; }
+.mf-settings-action-buttons button { height: 34px; padding-inline: 12px; font-size: 13px; }
+.mf-settings .mf-settings-save { min-width: 144px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.mf-settings:lang(zh) .mf-settings-save { min-width: 104px; }
+@media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }
+.mf-settings-confirm { max-width: 440px; }
+@media (pointer: coarse) { .mf-settings-input input { font-size: 16px; } }
+@media (max-width: 767px) {
+  .mf-settings button, .mf-settings .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }
+}
+`;
 
   // src/client/index.js
   var BUNDLE = "dsh-miniflux-reader";
