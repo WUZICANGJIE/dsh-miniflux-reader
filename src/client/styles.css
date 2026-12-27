@@ -46,10 +46,15 @@
 .mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }
 .mf-settings .mf-settings-model-trigger { padding-inline: 11px 8px; justify-content: space-between; gap: 12px; border: 1px solid var(--dsw-alias-border-l4); box-shadow: none; color: inherit; font: inherit; text-align: left; }
 .mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mf-settings-model-trigger > svg { flex: none; color: var(--dsw-alias-label-secondary); }
+.mf-settings-model-trigger > svg, .mf-settings-model-menu button > svg { flex: none; pointer-events: none; }
+.mf-settings-model-trigger > svg { color: var(--dsw-alias-label-secondary); }
 /* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */
 .mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }
-.mf-settings-model-menu [data-model-provider] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-settings-model-menu [role=group] { min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
+.mf-settings-model-menu [data-model-provider], .mf-settings-model-menu [role=menuitemradio] { position: absolute; inset-inline-start: 0; width: 100%; box-sizing: border-box; padding-inline: 10px; }
+.mf-settings-model-menu [data-model-provider] { line-height: 34px; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-settings-model-menu [role=menuitemradio] { justify-content: space-between; text-align: left; }
+.mf-settings-model-menu [role=menuitemradio]:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
 .mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }

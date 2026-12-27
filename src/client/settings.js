@@ -35,33 +35,90 @@ function connectionEdits({ base, draft, token }, info, snapshot) {
 export function createSettingsPage(React, P) {
   const h = React.createElement
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } = React
-  function ModelPicker({ items, value, label, disabled, onChange, ...attrs }) {
-    const [open, setOpen] = useState(false)
-    const [side, setSide] = useState('bottom')
-    const anchor = useRef(null)
-    useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-    useLayoutEffect(() => {
-      if (!open) return
-      const place = () => {
-        const rect = anchor.current?.getBoundingClientRect()
-        if (!rect) return
-        const below = window.innerHeight - rect.bottom - 16
-        const height = Math.min(360, items.reduce((sum, item) => sum + (item.type === 'label' ? 27 : 34), 8))
-        setSide(below < height && rect.top > below ? 'top' : 'bottom')
+  function ModelRows({ items, size, value, field, close, onChange }) {
+    const [cursor, setCursor] = useState(value)
+    const focused = useRef(null)
+    const viewport = useRef(null)
+    const [first, setFirst] = useState(0)
+    const active = React.useMemo(() => Math.max(0, items.findIndex(item => item.id === cursor && !item.disabled)), [items, cursor])
+    const checkedIndex = React.useMemo(() => items.findIndex(item => item.id === value), [items, value])
+    const rowHeight = 34
+    function reveal() {
+      const list = viewport.current
+      const top = active * rowHeight
+      if (top < list.scrollTop) list.scrollTop = top
+      else if (top + rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + rowHeight - list.clientHeight
+      setFirst(Math.floor(list.scrollTop / rowHeight))
+      focused.current?.focus({ preventScroll: true })
+    }
+    useLayoutEffect(reveal, [active, items[active].id])
+
+    function navigate(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
+      // DSH Menu normally activates the focused row on Tab. Instead let the
+      // browser traverse from the trigger, not the end of the portal.
+      if (event.key === 'Tab') {
+        event.stopPropagation()
+        close()
+        return
       }
-      place()
-      window.addEventListener('resize', place)
-      return () => window.removeEventListener('resize', place)
-    }, [open, items])
-    return h(P.Menu, { open, side, portal: true, autoFocus: true, minWidthFromAnchor: true,
-      className: 'mf-settings-model-picker', listClassName: 'mf-settings-model-menu', selectedId: value, items,
-      onClose: () => setOpen(false), onSelect: next => { setOpen(false); onChange(next) },
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+      event.stopPropagation()
+      event.preventDefault()
+      const step = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1
+      let next = event.key === 'Home' ? -1 : event.key === 'End' ? items.length : active
+      do { next = (next + step + items.length) % items.length } while (items[next].disabled)
+      if (next === active) reveal()
+      else setCursor(items[next].id)
+    }
+
+    // Disabled buttons can suppress mousedown but still blur the focused model.
+    function keepModelFocus(event) {
+      if (event.pointerType === 'mouse' && event.button === 0) event.preventDefault()
+    }
+
+    // The 360px menu shows at most 12 partial rows. Keep the focused and
+    // checked rows mounted even when the mouse scrolls far away from them.
+    const visible = new Set([active])
+    if (checkedIndex >= 0) visible.add(checkedIndex)
+    for (let i = Math.max(0, first - 6); i < Math.min(items.length, first + 18); i++) visible.add(i)
+    const rows = [...visible].sort((a, b) => a - b).map(index => {
+      const item = items[index]
+      const style = { top: index * rowHeight, height: rowHeight }
+      const onPointerDown = item.disabled ? keepModelFocus : undefined
+      if (item.provider) return h('div', { key: item.id, style, onPointerDown, 'data-model-provider': item.provider, title: item.text }, item.text)
+      const checked = value === item.id
+      return h(P.Button, { key: item.id, style, onPointerDown, type: 'button', variant: 'ghost', role: 'menuitemradio',
+        'aria-checked': checked, 'aria-label': item.label, title: item.label, tabIndex: -1, disabled: item.disabled,
+        'aria-posinset': item.position, 'aria-setsize': size,
+        ref: index === active ? focused : null,
+        onClick: () => { if (!checked) onChange(item.id); close() } },
+        h('span', { className: 'mf-settings-model-value', 'data-model-choice': item.id }, item.text),
+        checked && P.IconCheckOutlineRegular && h(P.IconCheckOutlineRegular, { size: 14, 'aria-hidden': true }))
+    })
+    return h('div', { ref: viewport, role: 'group', 'aria-label': field, onKeyDown: navigate,
+      onScroll: event => setFirst(Math.floor(event.currentTarget.scrollTop / rowHeight)) },
+      h('div', { style: { position: 'relative', height: items.length * rowHeight } }, rows))
+  }
+
+  function ModelPicker({ items, size, value, label, field, disabled, onChange, ...attrs }) {
+    const [open, setOpen] = useState(false)
+    const anchor = useRef(null)
+    const close = () => {
+      setOpen(false)
+      anchor.current?.focus({ preventScroll: true })
+    }
+    useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+    return h(P.Menu, { open, portal: true, autoFocus: false, minWidthFromAnchor: true,
+      className: 'mf-settings-model-picker', listClassName: 'mf-settings-model-menu',
+      onClose: () => setOpen(false), returnFocus: () => anchor.current,
       anchor: h(P.Button, { ...attrs, ref: anchor, type: 'button', variant: 'outline', className: 'mf-settings-model-trigger',
         value, disabled, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(previous => !previous),
         onKeyDown: event => {
-          if (!event.isComposing && !open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true) }
+          if (!event.nativeEvent.isComposing && !open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true) }
         } }, h('span', { className: 'mf-settings-model-value', title: label }, label),
-        P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true })) })
+        P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true })) },
+      h(ModelRows, { items, size, value, field, close, onChange }))
   }
   function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
     const snapshot = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot())
@@ -307,14 +364,28 @@ export function createSettingsPage(React, P) {
     const selected = editor.draft.summaryMode === 'model' && editor.draft.summaryModel ? modelKey(editor.draft.summaryModel) : editor.draft.summaryMode
     const selectedMissing = editor.draft.summaryMode === 'model' && !available(editor.draft.summaryModel)
     const selectedUnavailable = selectedMissing && catalog.status === 'ready'
-    const choice = (id, text, disabled = false) => ({ id, disabled, label: h('span', { 'data-model-choice': id, title: text }, text) })
-    const modelItems = [choice('default', L.follow), ...groups.flatMap(group => [
-      { type: 'label', id: `provider:${group.id}`, text: h('span', { 'data-model-provider': group.id, title: group.name }, group.name) },
-      ...group.models.map(model => choice(modelKey({ provider: group.id, model: model.id }), model.name)),
-    ])]
-    const selectedLabel = selected === 'default' ? L.follow : selected === 'deepseek-api' ? L.api
-      : groups.find(group => group.id === editor.draft.summaryModel?.provider)?.models.find(model => model.id === editor.draft.summaryModel?.model)?.name || modelName(editor.draft.summaryModel)
-    if (selectedMissing) modelItems.push(choice(selected, `${selectedLabel} (${catalog.status === 'loading' ? L.modelLoading : catalog.status === 'error' ? L.modelError : L.unavailable})`, true))
+    const { items, size } = React.useMemo(() => {
+      const items = [{ id: 'default', text: L.follow, label: L.follow, position: 1 }]
+      let size = 1
+      for (const group of groups) {
+        items.push({ id: `provider:${group.id}`, provider: group.id, disabled: true, text: group.name })
+        const names = new Map()
+        for (const model of group.models) names.set(model.name, (names.get(model.name) || 0) + 1)
+        for (const model of group.models) {
+          const id = modelKey({ provider: group.id, model: model.id })
+          const text = names.get(model.name) > 1 ? `${model.name} (${model.id})` : model.name
+          items.push({ id, text, label: `${text} · ${group.name}`, position: ++size })
+        }
+      }
+      if (selectedMissing) {
+        const status = catalog.status === 'loading' ? L.modelLoading : catalog.status === 'error' ? L.modelError : L.unavailable
+        const text = `${modelName(editor.draft.summaryModel)} (${status})`
+        items.push({ id: selected, text, label: text, disabled: true, position: ++size })
+      }
+      return { items, size }
+    }, [groups, selected, selectedMissing, catalog.status, L])
+    const selectedItem = items.find(item => item.id === selected)
+    const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel) : selectedItem?.text ?? L.api
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
     return h('section', { ref: section, lang, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
@@ -336,7 +407,8 @@ export function createSettingsPage(React, P) {
             h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
               prepareKey && h('p', null, L.newRefHelp))),
           h('section', { className: 'mf-settings-group', 'aria-label': L.summary },
-            field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items: modelItems, value: selected, label: selectedLabel, disabled: !!busy || !writable,
+            field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items, size, value: selected, label: selectedLabel,
+              field: L.summaryModel, 'aria-label': `${L.summaryModel}: ${selectedItem?.label ?? selectedLabel}`, disabled: !!busy || !writable,
               onChange: value => {
                 const specific = value.startsWith('[') ? JSON.parse(value) : null
                 edit({ draft: { ...editorRef.current.draft, summaryMode: specific ? 'model' : value,

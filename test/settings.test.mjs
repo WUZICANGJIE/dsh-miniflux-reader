@@ -17,9 +17,7 @@ const P = {
   Button: ({ variant, size, ...props }) => h('button', props),
   Input: ({ className, ...props }) => h('span', { className }, h('input', props)),
   Tag: ({ tone, children }) => h('span', null, children),
-  Menu: ({ anchor, open, items, onSelect }) => h('div', null, anchor, open && h('div', { role: 'menu' }, items.map(item =>
-    item.type === 'label' ? h('div', { key: item.id }, item.text)
-      : h('button', { key: item.id, type: 'button', role: 'menuitem', disabled: item.disabled, onClick: () => onSelect(item.id) }, item.label)))),
+  Menu: ({ anchor, open, children }) => h('div', null, anchor, open && h('div', { role: 'menu' }, children)),
   Modal: ({ open, title, description, footer, onClose }) => open ? h('div', { role: 'dialog', 'aria-label': title }, h('p', null, description), footer,
     h('button', { onClick: onClose }, 'Close')) : null,
 }
@@ -265,6 +263,117 @@ test('late successful credential settlement clears the cached token but cannot s
   assert.equal(f.input('token').value, '')
 })
 
+async function pressModelKey(key, shiftKey = false) {
+  const event = new dom.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+  await act(async () => document.activeElement.dispatchEvent(event))
+  return event.defaultPrevented
+}
+
+test('reopening focuses the selected model; Tab leaves without accepting another row', async t => {
+  const f = await fixture(t)
+  const trigger = f.input('summaryModel')
+  const chosen = modelKey({ provider: 'custom', model: 'chosen' })
+  await f.type('summaryModel', chosen)
+  for (const reverse of [false, true]) {
+    await act(async () => trigger.click())
+    assert.equal(document.activeElement.textContent, 'Chosen model')
+    assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
+    assert.equal(document.activeElement.getAttribute('role'), 'menuitemradio')
+    assert.equal(f.node().querySelector('[role=group]').getAttribute('aria-label'), 'Summary model')
+    assert.match(trigger.getAttribute('aria-label'), /Summary model.*Chosen model.*My provider/)
+    assert.equal(await pressModelKey('ArrowUp'), true)
+    assert.equal(document.activeElement.textContent, 'DeepSeek Flash')
+    assert.equal(document.activeElement.getAttribute('aria-checked'), 'false')
+    assert.equal(await pressModelKey('Tab', reverse), false, 'Allow native Tab traversal from the trigger')
+    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+    assert.ok(document.activeElement === trigger)
+    assert.equal(trigger.value, chosen)
+  }
+  const draft = f.cache.get('fixture')
+  await f.type('summaryModel', chosen)
+  assert.ok(f.cache.get('fixture') === draft, 'Confirming the checked row must not rewrite the draft')
+  assert.equal(f.mutations.length, 0)
+})
+
+test('mouse presses on provider labels and unavailable models keep keyboard navigation in the menu', async t => {
+  const f = await fixture(t, { value: { summaryMode: 'model', summaryModel: { provider: 'offline', model: 'missing' } } })
+  await f.type('baseUrl', 'https://draft.test')
+  const draft = f.cache.get('fixture')
+  const trigger = f.input('summaryModel')
+  await act(async () => trigger.click())
+  await pressModelKey('ArrowDown')
+  const focused = document.activeElement
+  const provider = f.node().querySelector('[data-model-provider="custom"]')
+  const missing = f.node().querySelector('[role=menuitemradio]:disabled')
+  function prevented(target, pointerType, button = 0) {
+    // JSDOM has no native pointer focus transfer. Check cancellation before the browser would blur the row.
+    const event = new dom.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button })
+    Object.defineProperty(event, 'pointerType', { value: pointerType })
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const inert = [provider, missing, missing.querySelector('[data-model-choice]')]
+  assert.deepEqual(inert.map(row => prevented(row, 'mouse')), [true, true, true])
+  for (const row of inert) {
+    assert.equal(prevented(row, 'touch'), false)
+    assert.equal(prevented(row, 'mouse', 1), false)
+  }
+  assert.equal(prevented(focused, 'mouse'), false)
+  assert.equal(prevented(f.node().querySelector('[role=group]'), 'mouse'), false)
+  assert.ok(document.activeElement === focused)
+  await pressModelKey('End')
+  assert.equal(document.activeElement.textContent, 'Chosen model')
+  await pressModelKey('Tab')
+  assert.ok(document.activeElement === trigger)
+  assert.ok(f.cache.get('fixture') === draft)
+  assert.equal(f.mutations.length, 0)
+})
+
+test('large catalogs mount a bounded window and keep the last model reachable and distinct', async t => {
+  const groups = ['East', 'West'].map(name => ({ id: name, name,
+    models: Array.from({ length: 1500 }, (_, i) => ({ id: String(i), name: `Model ${i}` })) }))
+  const f = await fixture(t, { catalog: { groups } })
+  const trigger = f.input('summaryModel')
+  await act(async () => trigger.click())
+  const rows = () => f.node().querySelectorAll('[role=menuitemradio]')
+  assert.ok(rows().length < 50, `${rows().length} mounted model buttons`)
+  await pressModelKey('End')
+  assert.equal(document.activeElement.getAttribute('aria-label'), 'Model 1499 · West')
+  assert.equal(document.activeElement.getAttribute('aria-posinset'), '3001')
+  await pressModelKey('ArrowDown')
+  assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
+  await pressModelKey('ArrowUp')
+  await act(async () => document.activeElement.click())
+  assert.equal(trigger.value, modelKey({ provider: 'West', model: '1499' }))
+  await act(async () => trigger.click())
+  assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
+  assert.equal(document.activeElement.getAttribute('aria-label'), 'Model 1499 · West')
+  const viewport = f.node().querySelector('[role=group]')
+  viewport.scrollTop = 0
+  await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')))
+  await pressModelKey('End')
+  assert.ok(viewport.scrollTop > 0, 'End reveals the focused row again after scrolling away')
+  await pressModelKey('Home')
+  assert.equal(document.activeElement.getAttribute('aria-posinset'), '1')
+  assert.ok(rows().length < 50)
+  assert.equal(f.mutations.length, 0)
+})
+
+test('identical model names stay distinguishable even within a provider', async t => {
+  const groups = [{ id: 'local', name: 'Local', models: [{ id: 'one', name: 'Demo' }, { id: 'two', name: 'Demo' }] },
+    { id: 'empty', name: 'Empty', models: [] }]
+  const f = await fixture(t, { catalog: { groups } })
+  const trigger = f.input('summaryModel')
+  await act(async () => trigger.click())
+  const rows = [...f.node().querySelectorAll('[role=menuitemradio]')]
+  assert.deepEqual(rows.slice(1).map(row => row.getAttribute('aria-label')), ['Demo (one) · Local', 'Demo (two) · Local'])
+  assert.equal(rows[0].getAttribute('aria-setsize'), '3')
+  await pressModelKey('End')
+  await act(async () => document.activeElement.click())
+  assert.equal(trigger.textContent, 'Demo (two)')
+  assert.equal(trigger.getAttribute('aria-label'), 'Summary model: Demo (two) · Local')
+})
+
 test('model refresh updates friendly default names and reports missing models without changing a draft selection', async t => {
   const f = await fixture(t)
   assert.match(f.node().textContent, /Current default: DeepSeek Flash · DeepSeek account/)
@@ -274,6 +383,13 @@ test('model refresh updates friendly default names and reports missing models wi
   assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
   assert.match(f.node().textContent, /Unavailable/)
   assert.doesNotMatch(f.node().textContent, /private raw error/)
+  await act(async () => f.input('summaryModel').click())
+  const missing = f.node().querySelector('[role=menuitemradio][aria-checked=true]')
+  assert.ok(missing.disabled)
+  assert.match(missing.textContent, /Unavailable/)
+  await pressModelKey('End')
+  assert.equal(document.activeElement.textContent, 'Follow DSH default model')
+  await pressModelKey('Tab')
   await f.click('Save and test')
   assert.equal(f.mutations.length, 0)
   assert.equal(f.input('summaryModel').getAttribute('aria-invalid'), 'true')
