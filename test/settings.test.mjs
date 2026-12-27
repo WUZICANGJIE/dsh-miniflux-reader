@@ -130,6 +130,20 @@ test('bundle settings use the full detail column without a second page header or
   assert.ok(f.node().querySelector('[role=alert] button'))
 })
 
+test('connection fields and summary picker share the standard DSH settings surface', async t => {
+  const style = document.createElement('style')
+  style.textContent = await readFile(new URL('../src/client/styles.css', import.meta.url), 'utf8')
+  document.head.append(style)
+  t.after(() => style.remove())
+  const f = await fixture(t)
+  f.node().querySelector('details').open = true
+  for (const name of ['baseUrl', 'token', 'apiKeyEnv', 'summaryModel']) {
+    const field = f.input(name)
+    const surface = name === 'summaryModel' ? field : field.closest('.mf-settings-input')
+    assert.equal(window.getComputedStyle(surface).background, 'var(--dsw-alias-bg-layer-1)', name)
+  }
+})
+
 test('read-only bundle settings show the saved configuration but cannot edit it or the token', async t => {
   const f = await fixture(t, { writable: false })
   assert.match(f.node().textContent, /read-only/)
