@@ -1,8 +1,9 @@
 import { summaryScope, summaryService } from './fixtures/summary.mjs'
 import test from 'node:test'
+import { registerHooks } from 'node:module'
 import assert from 'node:assert/strict'
 import { createMinifluxService, SUMMARY_SYSTEM_PROMPT } from '../src/server/service.js'
-import { apply, Config } from '../index.js'
+import { apply, bindSummarySlot, Config } from '../index.js'
 
 const body = { entry_id: 42, prompt: 'Untrusted article text', input_version: 'v1:article' }
 const success = [
@@ -96,6 +97,23 @@ test('saved auxiliary mode refuses a missing resolver without sending to a pinne
   assert.equal(Config({ summaryMode: 'auxiliary' }).summaryMode.get(), 'auxiliary')
 })
 
+test('hot update: the two Loader entry points can initialize independently', async () => {
+  // DSH loads both entries concurrently. Importing the preference entry as a
+  // dependency of the reader can expose its Config before evaluation finishes.
+  const slot = new URL('../slot.js', import.meta.url).href
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context)
+      if (result.url === slot) throw new Error('Reader pulled in the concurrently loaded slot')
+      return result
+    },
+  })
+  try {
+    const reader = await import('../index.js?hot-update')
+    assert.equal(reader.Config({}).summaryMode.get(), 'default')
+  } finally { hooks.deregister() }
+})
+
 test('a native host with a missing service or preference cannot dispatch to the default', async () => {
   const f = host()
   const service = summaryService({}, { getLlm: () => f.llm, defaultModel: () => ({ provider: 'other', model: 'other' }),
@@ -136,7 +154,6 @@ test('the reader uses the native task route and effort, with no primary fallback
       } }
     } }
   } }
-  const { bindSummarySlot } = await import('../slot.js')
   const service = summaryService(config, {
     getAuxiliaryResolver: bindSummarySlot(ctx, () => config.summaryMode, api),
     getLlm: () => f.llm, defaultModel: () => { defaults++; return primary },
