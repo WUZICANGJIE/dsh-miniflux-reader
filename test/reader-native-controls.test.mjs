@@ -43,6 +43,8 @@ test('compact host toggle folds a category independently of selection', async t 
   const controls = category.querySelectorAll('button')
   assert.equal(controls[0].getAttribute('data-category-toggle'), '22', 'the leftmost control comes first in tab order')
   assert.equal(controls[1].getAttribute('data-sidebar-item'), 'category')
+  const style = controls[1].style
+  assert.ok(parseFloat(style.paddingLeft || style.padding.split(' ')[1]) > 0, 'inset the category label from its own highlight')
   assert.equal(toggle.getAttribute('data-host-button'), 'ghost-sm')
   assert.equal(toggle.getAttribute('aria-expanded'), 'true')
   await settle(() => toggle.click())
@@ -51,6 +53,13 @@ test('compact host toggle folds a category independently of selection', async t 
   assert.equal(toggle.getAttribute('aria-expanded'), 'false')
   assert.equal(toggle.getAttribute('aria-label'), '展开 Tech')
   assert.ok(!page.$('[data-category-feeds="22"]'))
+})
+
+test('mark all read keeps its text inset and aligned with the list toolbar edge', async t => {
+  const page = await reader(t, { markAllRead() {} }, { configured: true })
+  const { style } = page.$('[data-action="mark-all-read"]')
+  assert.ok(parseFloat(style.paddingInline) > 0, 'leave space on both sides of the text')
+  assert.equal(style.marginInlineEnd, `-${style.paddingInline}`)
 })
 
 test('unconfigured reader opens settings through an outlined host button', async t => {

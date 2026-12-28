@@ -3162,7 +3162,7 @@ const CategoryBlock = memo(function CategoryBlock({ category, childrenFeeds, ope
                 'data-selected': selected ? 'true' : 'false',
                 'aria-current': selected ? 'true' : undefined,
                 title: category.title,
-                style: sidebarButton(selected, { flex: 1, paddingLeft: 0, gap: 4, fontWeight: 600 }),
+                style: sidebarButton(selected, { flex: 1, gap: 4, fontWeight: 600 }),
                 children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint, formatCount)]
               },
               'head'
@@ -4116,7 +4116,7 @@ function MarkAllReadControl({ state, actions }) {
     variant: 'ghost',
     size: 'sm',
     'data-action': 'mark-all-read',
-    style: { height: 'auto', minHeight: '1.75rem', paddingInline: 0, whiteSpace: 'normal' },
+    style: { height: 'auto', minHeight: '1.75rem', paddingInline: 8, marginInlineEnd: -8, whiteSpace: 'normal' },
     loading: pending,
     disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
     title,

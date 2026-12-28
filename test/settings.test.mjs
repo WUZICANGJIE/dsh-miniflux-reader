@@ -123,6 +123,9 @@ test('bundle settings use the full detail column without a second page header or
     assert.equal(f.input('token').labels[0].textContent, token)
     assert.equal(f.input('summaryModel').labels[0].textContent, model)
     assert.equal(f.buttons(refresh).length, 1)
+    const action = window.getComputedStyle(f.buttons(refresh)[0])
+    assert.ok(parseFloat(action.paddingInline) > 0, 'leave space around the refresh label')
+    assert.equal(action.marginInlineEnd, `-${action.paddingInline}`, 'align the label with the picker edge')
   }
   assert.notEqual(window.getComputedStyle(section.querySelector('.mf-settings-body')).overflowY, 'auto')
   await f.render({ api: { request: async () => { throw new Error('Unavailable') } } })

@@ -3001,7 +3001,7 @@
                     "data-selected": selected ? "true" : "false",
                     "aria-current": selected ? "true" : void 0,
                     title: category.title,
-                    style: sidebarButton(selected, { flex: 1, paddingLeft: 0, gap: 4, fontWeight: 600 }),
+                    style: sidebarButton(selected, { flex: 1, gap: 4, fontWeight: 600 }),
                     children: [sidebarLabel(category.title), unreadBadge(category.unread_count, hint, formatCount)]
                   },
                   "head"
@@ -3928,7 +3928,7 @@
         variant: "ghost",
         size: "sm",
         "data-action": "mark-all-read",
-        style: { height: "auto", minHeight: "1.75rem", paddingInline: 0, whiteSpace: "normal" },
+        style: { height: "auto", minHeight: "1.75rem", paddingInline: 8, marginInlineEnd: -8, whiteSpace: "normal" },
         loading: pending,
         disabled: pending || Boolean(state.bulkHold) || state.configured !== true || searching,
         title,
@@ -6207,7 +6207,7 @@
 .mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
 .mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .mf-settings-group { min-width: 0; }
-.mf-settings .mf-settings-refresh { height: 20px; padding: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.mf-settings .mf-settings-refresh { height: 20px; padding-inline: 8px; margin-inline-end: -8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .mf-settings summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; min-height: 32px; }
 .mf-settings summary::after { content: ''; flex: none; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg) translate(-1px, -1px); }
 .mf-settings details[open] > summary::after { transform: rotate(225deg); }
