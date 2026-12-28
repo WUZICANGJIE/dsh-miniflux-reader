@@ -80,6 +80,7 @@ const L = {
   discussCancelled: 'Discussion was cancelled because the connection, selection or navigation changed. Nothing was sent; check your chat drafts before trying again.',
   summaryTitle: 'Summary',
   summaryWorking: 'Summarizing…',
+  auxiliaryUnavailable: 'The DSH auxiliary model is unavailable. Choose another summary model in Miniflux settings.',
   summaryFailed: 'The summary could not be generated. Nothing will be retried automatically.',
   summaryUnknown: 'The summary outcome is unknown. It will not be resent automatically.',
   summaryDismissFirst: 'Dismiss this summary before making another request.',
@@ -227,6 +228,7 @@ const ZH = Object.freeze({
   discussCancelled: '连接、所选文章或页面发生变化，已取消讨论。未发送任何内容；再次尝试前请检查对话草稿。',
   summaryTitle: '总结',
   summaryWorking: '正在总结…',
+  auxiliaryUnavailable: 'DSH 辅助模型不可用。请在 Miniflux 设置中选择其他摘要模型。',
   summaryFailed: '无法生成总结。不会自动重试。',
   summaryUnknown: '总结结果未知；不会自动重新发送。',
   summaryDismissFirst: '关闭这条总结后，才可再次手动请求。',
@@ -2883,6 +2885,7 @@ function createHandoffController({ getScope, requestSummary, discuss, notify } =
       finish(text ? { status: 'done', text } : { status: 'unknown' })
     }, error => {
       const body = restErrorBody(error)
+      if (body?.code === 'auxiliary_unavailable') return finish({ status: 'failed', code: body.code })
       // Only the backend's bounded, sanitized reason may accompany a failure.
       const detail = typeof body?.detail === 'string' && body.detail.length <= 300 ? body.detail : null
       finish({ status: body ? 'failed' : 'unknown', ...(detail ? { detail } : {}) })
@@ -4475,6 +4478,7 @@ function SummaryPanel({ summary, actions }) {
   const lines = status === 'done' ? summary.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : []
   const bullets = lines.length > 0 && lines.every(line => /^-\s+/.test(line))
     ? lines.map(line => line.replace(/^-\s+/, '')) : null
+  const detail = summary.code === 'auxiliary_unavailable' ? L.auxiliaryUnavailable : summary.detail
   const message = status === 'working' ? L.summaryWorking : status === 'failed' ? L.summaryFailed : status === 'unknown' ? L.summaryUnknown : null
   return jsxs('section', {
     'data-article-summary': status,
@@ -4495,8 +4499,8 @@ function SummaryPanel({ summary, actions }) {
         ]
       }, 'header'),
       open && message ? jsx('span', { style: { color: T.muted, fontSize: '0.8125rem' }, children: message }, 'message') : null,
-      open && status === 'failed' && summary.detail
-        ? jsx('span', { 'data-summary-error': 'true', style: { fontSize: '0.8125rem', overflowWrap: 'anywhere' }, children: summary.detail }, 'detail') : null,
+      open && status === 'failed' && detail
+        ? jsx('span', { 'data-summary-error': 'true', style: { fontSize: '0.8125rem', overflowWrap: 'anywhere' }, children: detail }, 'detail') : null,
       open && (status === 'failed' || status === 'unknown')
         ? jsx('span', { 'data-summary-recovery': 'true', style: { color: T.muted, fontSize: '0.8125rem' }, children: L.summaryDismissFirst }, 'recovery') : null,
       open && status === 'done'

@@ -199,6 +199,7 @@
       discussCancelled: "Discussion was cancelled because the connection, selection or navigation changed. Nothing was sent; check your chat drafts before trying again.",
       summaryTitle: "Summary",
       summaryWorking: "Summarizing\u2026",
+      auxiliaryUnavailable: "The DSH auxiliary model is unavailable. Choose another summary model in Miniflux settings.",
       summaryFailed: "The summary could not be generated. Nothing will be retried automatically.",
       summaryUnknown: "The summary outcome is unknown. It will not be resent automatically.",
       summaryDismissFirst: "Dismiss this summary before making another request.",
@@ -342,6 +343,7 @@
       discussCancelled: "\u8FDE\u63A5\u3001\u6240\u9009\u6587\u7AE0\u6216\u9875\u9762\u53D1\u751F\u53D8\u5316\uFF0C\u5DF2\u53D6\u6D88\u8BA8\u8BBA\u3002\u672A\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\uFF1B\u518D\u6B21\u5C1D\u8BD5\u524D\u8BF7\u68C0\u67E5\u5BF9\u8BDD\u8349\u7A3F\u3002",
       summaryTitle: "\u603B\u7ED3",
       summaryWorking: "\u6B63\u5728\u603B\u7ED3\u2026",
+      auxiliaryUnavailable: "DSH \u8F85\u52A9\u6A21\u578B\u4E0D\u53EF\u7528\u3002\u8BF7\u5728 Miniflux \u8BBE\u7F6E\u4E2D\u9009\u62E9\u5176\u4ED6\u6458\u8981\u6A21\u578B\u3002",
       summaryFailed: "\u65E0\u6CD5\u751F\u6210\u603B\u7ED3\u3002\u4E0D\u4F1A\u81EA\u52A8\u91CD\u8BD5\u3002",
       summaryUnknown: "\u603B\u7ED3\u7ED3\u679C\u672A\u77E5\uFF1B\u4E0D\u4F1A\u81EA\u52A8\u91CD\u65B0\u53D1\u9001\u3002",
       summaryDismissFirst: "\u5173\u95ED\u8FD9\u6761\u603B\u7ED3\u540E\uFF0C\u624D\u53EF\u518D\u6B21\u624B\u52A8\u8BF7\u6C42\u3002",
@@ -2727,6 +2729,7 @@
           finish(text ? { status: "done", text } : { status: "unknown" });
         }, (error) => {
           const body = restErrorBody(error);
+          if (body?.code === "auxiliary_unavailable") return finish({ status: "failed", code: body.code });
           const detail = typeof body?.detail === "string" && body.detail.length <= 300 ? body.detail : null;
           finish({ status: body ? "failed" : "unknown", ...detail ? { detail } : {} });
         });
@@ -4331,6 +4334,7 @@
       const { status } = summary;
       const lines = status === "done" ? summary.text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
       const bullets = lines.length > 0 && lines.every((line) => /^-\s+/.test(line)) ? lines.map((line) => line.replace(/^-\s+/, "")) : null;
+      const detail = summary.code === "auxiliary_unavailable" ? L.auxiliaryUnavailable : summary.detail;
       const message = status === "working" ? L.summaryWorking : status === "failed" ? L.summaryFailed : status === "unknown" ? L.summaryUnknown : null;
       return jsxs("section", {
         "data-article-summary": status,
@@ -4356,7 +4360,7 @@
             ]
           }, "header"),
           open && message ? jsx("span", { style: { color: T.muted, fontSize: "0.8125rem" }, children: message }, "message") : null,
-          open && status === "failed" && summary.detail ? jsx("span", { "data-summary-error": "true", style: { fontSize: "0.8125rem", overflowWrap: "anywhere" }, children: summary.detail }, "detail") : null,
+          open && status === "failed" && detail ? jsx("span", { "data-summary-error": "true", style: { fontSize: "0.8125rem", overflowWrap: "anywhere" }, children: detail }, "detail") : null,
           open && (status === "failed" || status === "unknown") ? jsx("span", { "data-summary-recovery": "true", style: { color: T.muted, fontSize: "0.8125rem" }, children: L.summaryDismissFirst }, "recovery") : null,
           open && status === "done" ? jsx("div", {
             "data-summary-text": "true",
@@ -5312,6 +5316,13 @@
       summaryMode: "Summary model",
       summaryModel: "Summary model",
       follow: "Follow DSH default model",
+      legacySummary: "Summaries still use the previous setting:",
+      adoptTask: "Use Article summary settings",
+      adoptionPending: "After saving, summaries will use the Article summary settings. Check the provider before saving.",
+      primaryHint: "Summaries run outside chat. \u201CUse primary model\u201D uses the DSH default model.",
+      taskUnavailable: "Article summary settings are unavailable. Check the DSH auxiliary model service.",
+      auxiliary: "Use auxiliary model",
+      auxiliaryUnavailable: "Use auxiliary model (Unavailable)",
       api: "Legacy DeepSeek API",
       current: "Current default",
       selectedModel: "Selected model",
@@ -5384,6 +5395,13 @@
       summaryMode: "\u6458\u8981\u6A21\u578B",
       summaryModel: "\u6458\u8981\u6A21\u578B",
       follow: "\u8DDF\u968F DSH \u9ED8\u8BA4\u6A21\u578B",
+      legacySummary: "\u6458\u8981\u4ECD\u6CBF\u7528\u539F\u8BBE\u7F6E\uFF1A",
+      adoptTask: "\u6539\u7528\u300C\u6587\u7AE0\u6458\u8981\u300D\u8BBE\u7F6E",
+      adoptionPending: "\u4FDD\u5B58\u540E\u5C06\u6309\u300C\u6587\u7AE0\u6458\u8981\u300D\u8BBE\u7F6E\u751F\u6210\u6458\u8981\uFF0C\u8BF7\u5148\u786E\u8BA4\u6A21\u578B\u4F9B\u5E94\u5546\u3002",
+      primaryHint: "\u6458\u8981\u4E0D\u5173\u8054\u5BF9\u8BDD\uFF0C\u9009\u300C\u4F7F\u7528\u4E3B\u6A21\u578B\u300D\u65F6\u4F1A\u7528 DSH \u9ED8\u8BA4\u6A21\u578B\u3002",
+      taskUnavailable: "\u6587\u7AE0\u6458\u8981\u8BBE\u7F6E\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5 DSH \u8F85\u52A9\u6A21\u578B\u670D\u52A1\u3002",
+      auxiliary: "\u4F7F\u7528\u8F85\u52A9\u6A21\u578B",
+      auxiliaryUnavailable: "\u4F7F\u7528\u8F85\u52A9\u6A21\u578B\uFF08\u4E0D\u53EF\u7528\uFF09",
       api: "\u65E7\u7248 DeepSeek API",
       current: "\u5F53\u524D\u9ED8\u8BA4\u6A21\u578B",
       selectedModel: "\u6240\u9009\u6A21\u578B",
@@ -5677,7 +5695,9 @@
           document.removeEventListener("visibilitychange", refreshVisible);
         };
       }, []);
+      const nativeSummary = info.nativeSummary === true;
       useEffect(() => {
+        if (nativeSummary) return;
         let latest = true;
         setCatalog((previous) => ({ ...previous, status: previous.value ? "ready" : "loading", refreshing: true }));
         host.models().then((value) => {
@@ -5688,7 +5708,7 @@
         return () => {
           latest = false;
         };
-      }, [host, refresh]);
+      }, [host, refresh, nativeSummary]);
       useEffect(() => {
         let latest = true;
         const ref = editor.draft.apiKeyEnv.trim();
@@ -5709,7 +5729,13 @@
         const group = groups.find((group2) => group2.id === selection.provider);
         return `${group?.models.find((model) => model.id === selection.model)?.name || selection.model} \xB7 ${group?.name || selection.provider}`;
       };
-      const display = (value, field2) => field2 === "summaryModel" ? value ? modelName(value) : "\u2014" : field2 === "summaryMode" ? value === "default" ? L.follow : value === "deepseek-api" ? L.api : L.summaryModel : value || "\u2014";
+      const modeLabel = {
+        default: nativeSummary ? L.adoptTask : L.follow,
+        model: L.summaryModel,
+        "deepseek-api": L.api,
+        auxiliary: info.auxiliaryAvailable === true ? L.auxiliary : L.auxiliaryUnavailable
+      };
+      const display = (value, field2) => field2 === "summaryModel" ? value ? modelName(value) : "\u2014" : field2 === "summaryMode" ? modeLabel[value] : value || "\u2014";
       const reset = () => {
         const next = form.getSnapshot();
         const value = settingsValue(next.value);
@@ -5935,7 +5961,18 @@
         return { items: items2, size: size2 };
       }, [groups, selected, selectedMissing, catalog.status, L]);
       const selectedItem = items.find((item) => item.id === selected);
-      const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel) : selectedItem?.text ?? L.api;
+      const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel) : selectedItem?.text ?? modeLabel[editor.draft.summaryMode];
+      const legacySummary = editor.base.summaryMode === "model" ? modelName(editor.base.summaryModel) : modeLabel[editor.base.summaryMode];
+      const migration = nativeSummary && editor.base.summaryMode !== "default" && h(
+        "section",
+        { className: "mf-settings-field-heading" },
+        h("p", null, L.legacySummary, " ", legacySummary),
+        editor.draft.summaryMode === "default" ? h("p", { role: "status" }, L.adoptionPending) : button(
+          L.adoptTask,
+          () => edit({ draft: { ...editorRef.current.draft, summaryMode: "default" } }, "summaryMode"),
+          { variant: "outline", disabled: !!busy || !writable || !info.auxiliaryAvailable }
+        )
+      );
       const resultError = ["keyFailed", "destinationUnconfirmed"].includes(result?.key) || result?.connection && !["connected", "testing"].includes(result.connection);
       return h(
         "section",
@@ -5991,7 +6028,8 @@
                 prepareKey && h("p", null, L.newRefHelp)
               )
             ),
-            h(
+            nativeSummary && h("p", { role: "status" }, info.auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
+            nativeSummary ? migration : h(
               "section",
               { className: "mf-settings-group", "aria-label": L.summary },
               field(

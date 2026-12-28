@@ -38,6 +38,7 @@ FILES = {
     ).encode()
     + b"\n",
     "src/server/service.js": b"export const service = true;\n",
+    "slot.js": b"export const name = 'miniflux-summary-slot';\n",
 }
 
 

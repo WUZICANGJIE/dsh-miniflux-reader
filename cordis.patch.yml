@@ -2,3 +2,6 @@
     - id: miniflux-reader
       name: dsh-miniflux-reader
       config: {}
+    - id: auxiliary-model-miniflux-summary
+      name: dsh-miniflux-reader/slot
+      config: {}

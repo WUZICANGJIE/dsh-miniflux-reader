@@ -1,18 +1,20 @@
 {
   "name": "dsh-miniflux-reader",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "type": "module",
   "description": "Read, search and star articles from your Miniflux feeds.",
   "license": "SEE LICENSE IN LICENSE",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./slot": "./slot.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "slot.js",
     "client.js",
     "src/server/service.js",
     "cordis.patch.yml",

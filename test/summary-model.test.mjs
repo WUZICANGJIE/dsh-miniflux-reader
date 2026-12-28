@@ -79,6 +79,131 @@ for (const mode of ['default', 'model']) {
   })
 }
 
+test('saved auxiliary mode refuses a missing resolver without sending to a pinned, default or direct provider', async () => {
+  const f = host()
+  let otherCalls = 0
+  const pinned = { provider: 'saved', model: 'fixed' }
+  const service = summaryService({ summaryMode: 'auxiliary', summaryModel: pinned }, {
+    getLlm: () => f.llm,
+    defaultModel: () => { otherCalls++; return pinned },
+    resolveCredential: () => { otherCalls++; return { value: 'synthetic-key' } },
+    fetchImpl: () => { otherCalls++ },
+  })
+  await assert.rejects(service.summary(body, summaryScope), { status: 503, code: 'auxiliary_unavailable' })
+  assert.equal(otherCalls, 0)
+  assert.equal(f.calls.length, 0)
+  assert.equal((await service.configuration()).auxiliaryAvailable, false)
+  assert.equal(Config({ summaryMode: 'auxiliary' }).summaryMode.get(), 'auxiliary')
+})
+
+test('a native host with a missing service or preference cannot dispatch to the default', async () => {
+  const f = host()
+  const service = summaryService({}, { getLlm: () => f.llm, defaultModel: () => ({ provider: 'other', model: 'other' }),
+    getAuxiliaryResolver: () => undefined })
+  await assert.rejects(service.summary(body, summaryScope), { status: 503, code: 'auxiliary_unavailable' })
+  assert.equal(f.calls.length, 0)
+})
+
+test('the reader uses the native task route and effort, with no primary fallback when its row unloads', async t => {
+  const f = host()
+  const primary = { provider: 'primary', model: 'chat', reasoningEffort: 'high' }
+  const shared = { provider: 'shared', model: 'small' }
+  const fixed = { provider: 'saved', model: 'fixed' }
+  const config = { summaryMode: 'default', summaryModel: fixed }
+  let preference = {}, read, release, defaults = 0, resolutions = 0
+  const services = {
+    auxiliaryModel: { registerPreference(id, reader) {
+      assert.equal(id, 'miniflux-summary')
+      read = reader
+      return () => { read = undefined }
+    } },
+    minifluxSummaryPreference: { namespace: 'auxiliary-model-miniflux-summary', read: () => preference },
+  }
+  const ctx = { ...services, get: key => services[key], effect: fn => { release = fn() },
+    inject: (keys, fn) => { if (keys.every(key => services[key])) fn(ctx) } }
+  const api = { bindSlot(owner, task) {
+    assert.ok(owner === ctx)
+    assert.deepEqual(task, { id: 'miniflux-summary', label: { en: 'Article summary', zh: '文章摘要' },
+      defaultModel: 'primary', defaultEffort: 'lowest' })
+    return { async resolve(fallback, signal) {
+      resolutions++
+      assert.ok(signal instanceof AbortSignal)
+      const { model, reasoningEffort } = read?.() ?? {}
+      const route = model === 'auxiliary' ? shared : model?.provider ? model : await fallback()
+      return { route, configure(controls, info) {
+        assert.equal(controls.reasoningEffort, undefined)
+        return { ...controls, reasoningEffort: reasoningEffort ?? info.reasoning.efforts[0].id }
+      } }
+    } }
+  } }
+  const { bindSummarySlot } = await import('../slot.js')
+  const service = summaryService(config, {
+    getAuxiliaryResolver: bindSummarySlot(ctx, () => config.summaryMode, api),
+    getLlm: () => f.llm, defaultModel: () => { defaults++; return primary },
+  })
+  t.after(() => service.dispose())
+  const view = await service.configuration()
+  assert.equal(view.nativeSummary, true)
+  assert.equal(view.auxiliaryAvailable, true)
+  assert.equal(resolutions, 0)
+  defaults = 0
+  for (const [choice, expected] of [[{}, primary], [{ model: 'auxiliary' }, shared], [{ model: fixed, reasoningEffort: 'high' }, fixed]]) {
+    preference = choice
+    const result = await service.summary(body, summaryScope)
+    const sent = f.calls.at(-1)
+    for (const value of [result, sent]) {
+      assert.equal(value.provider, expected.provider)
+      assert.equal(value.model, expected.model)
+    }
+    assert.equal(sent.reasoningEffort, choice.reasoningEffort ?? 'none')
+    assert.equal(sent.maxTokens, undefined)
+    assert.equal(sent.tools, undefined)
+    assert.equal(sent.purpose, 'miniflux-summary')
+    assert.equal(defaults, 1)
+  }
+  // Trial profiles keep following the shared auxiliary model until the
+  // owner accepts the new task. The preference itself must not be rewritten.
+  config.summaryMode = 'auxiliary'
+  assert.equal((await service.summary(body, summaryScope)).provider, shared.provider)
+  assert.equal(f.calls.at(-1).reasoningEffort, 'none')
+  config.summaryMode = 'default'
+  assert.equal((await service.summary(body, summaryScope)).provider, fixed.provider)
+  assert.equal(f.calls.at(-1).reasoningEffort, 'high')
+  services.minifluxSummaryPreference.namespace = 'wrong-row'
+  await assert.rejects(service.summary(body, summaryScope), { status: 503, code: 'auxiliary_unavailable' })
+  services.minifluxSummaryPreference.namespace = 'auxiliary-model-miniflux-summary'
+  release()
+  assert.equal(read, undefined)
+  await assert.rejects(service.summary(body, summaryScope), { status: 503, code: 'auxiliary_unavailable' })
+  assert.deepEqual([resolutions, f.calls.length], [5, 5])
+})
+
+test('an incompatible or failed auxiliary lookup never prepares a request or retries', async () => {
+  const f = host(), route = { provider: 'p', model: 'm' }
+  let prepared = 0, resolutions = 0
+  const prepare = f.llm.prepareCall
+  f.llm.prepareCall = (...args) => { prepared++; return prepare(...args) }
+  for (const result of [{ route }, { route: { provider: 'p' }, configure: c => c }, null,
+    Object.assign(new Error('private diagnostic'), { code: 'AUXILIARY_MODEL_UNAVAILABLE' }), new Error('private diagnostic')]) {
+    const service = summaryService({ summaryMode: 'auxiliary', summaryModel: route }, {
+      getLlm: () => f.llm, defaultModel: () => route,
+      getAuxiliaryResolver: () => async () => {
+        resolutions++
+        if (result instanceof Error) throw result
+        return result
+      },
+    })
+    await assert.rejects(service.summary(body, summaryScope), error => {
+      assert.doesNotMatch(error.detail, /private/)
+      if (result instanceof Error && !result.code) return error.status === 502
+      return error.status === 503 && error.code === 'auxiliary_unavailable'
+    })
+  }
+  assert.equal(resolutions, 5)
+  assert.equal(prepared, 0)
+  assert.equal(f.calls.length, 0)
+})
+
 test('default summary never silently falls back to a separately configured API key', async () => {
   let requests = 0
   const service = summaryService({}, { env: { DEEPSEEK_API_KEY: 'synthetic-token' }, fetchImpl: () => requests++ })

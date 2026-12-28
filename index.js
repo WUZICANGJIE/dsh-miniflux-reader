@@ -1,5 +1,6 @@
 import { createMinifluxService, isAbortError, parseRequestJSON, ReaderError, warnFailure } from './src/server/service.js'
 import z from '@deepseek-ai/schemastery'
+import { bindSummarySlot } from './slot.js'
 
 export const name = 'miniflux-reader'
 export const inject = ['connection', 'credentials']
@@ -8,7 +9,7 @@ export const Config = z.object({
   apiKeyEnv: z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).role('credential-ref').volatile(),
   apiKeyFile: z.string(),
   scopeId: z.string().default('default'),
-  summaryMode: z.union(['default', 'model', 'deepseek-api']).default('default').volatile(),
+  summaryMode: z.union(['default', 'auxiliary', 'model', 'deepseek-api']).default('default').volatile(),
   summaryModel: z.union([z.const(null), z.object({
     provider: z.string().pattern(/^[^\s\x00-\x1f\x7f]{1,512}$/).required(),
     model: z.string().pattern(/^[^\x00-\x1f\x7f]{1,512}$/).required(),
@@ -125,6 +126,7 @@ export function apply(ctx, config = {}) {
     describeCredential: ref => ctx.credentials.describe(ref),
     settingsNamespace: ctx.fiber?.entry?.options?.id || 'miniflux-reader',
     defaultModel: () => ctx.get?.('agentDefaultModel')?.currentSelection(),
+    getAuxiliaryResolver: bindSummarySlot(ctx, () => value('summaryMode')),
     getLlm: () => ctx.get?.('llm'),
   })
   ctx.inject?.(['settings'], child => {

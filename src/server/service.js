@@ -177,15 +177,36 @@ async function abortableSummary(run, signal) {
   finally { signal.removeEventListener('abort', onAbort) }
 }
 
+function auxiliaryUnavailable() {
+  return new ReaderError(503, 'The DSH auxiliary model is unavailable. Choose another summary model in Miniflux settings.', { code: 'auxiliary_unavailable' })
+}
+
+async function resolveAuxiliary(resolve, defaultModel, signal) {
+  if (typeof resolve !== 'function') throw auxiliaryUnavailable()
+  const primary = async () => defaultModel?.()
+  let selection
+  try { selection = await abortableSummary(() => resolve(primary, signal), signal) }
+  catch (error) {
+    if (!signal.aborted && error?.code === 'AUXILIARY_MODEL_UNAVAILABLE') throw auxiliaryUnavailable()
+    throw error
+  }
+  const { provider, model } = selection?.route ?? {}
+  if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim() ||
+    typeof selection.configure !== 'function') throw auxiliaryUnavailable()
+  return selection
+}
+
+function lowestEffort(controls, model) {
+  const effort = model.reasoning?.efforts?.[0]?.id
+  return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
+}
+
 /** One isolated LLM attempt: provider authentication stays with DSH; no Agent or Session. */
-async function hostSummary(llm, selection, prompt, signal, verifyScope, attempt) {
+async function hostSummary(llm, { route, configure }, prompt, signal, verifyDispatch, attempt) {
   return abortableSummary(async () => {
     // Host adapters own output-token defaults; some reject an explicit cap.
-    const call = await llm.prepareCall({ provider: selection.provider, model: selection.model }, signal, (controls, model) => {
-      const effort = model.reasoning?.efforts?.[0]?.id
-      return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
-    })
-    await verifyScope()
+    const call = await llm.prepareCall({ provider: route.provider, model: route.model }, signal, configure)
+    await verifyDispatch()
     signal.throwIfAborted()
     let size = 0; let finished = false
     attempt.stage = 'stream'
@@ -215,7 +236,7 @@ async function hostSummary(llm, selection, prompt, signal, verifyScope, attempt)
     }
     const text = [...blocks].sort(([a], [b]) => a - b).map(([, block]) => block.type === 'text' ? block.text : '').join('').trim()
     if (!finished || !text || text.length > 12_000) throw new ReaderError(502, 'The summary provider returned an invalid summary.')
-    return { text, provider: selection.provider, model: selection.model }
+    return { text, provider: route.provider, model: route.model }
   }, signal)
 }
 
@@ -697,6 +718,8 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         namespace: dependencies.settingsNamespace || 'miniflux-reader',
         baseUrl: c.baseUrl || '', apiKeyEnv: ref,
         legacyKeyFile: !c.apiKeyEnv && Boolean(c.apiKeyFile || env.MINIFLUX_API_KEY_FILE),
+        nativeSummary: Boolean(dependencies.getAuxiliaryResolver),
+        auxiliaryAvailable: typeof dependencies.getAuxiliaryResolver?.() === 'function',
         summaryMode: c.summaryMode || 'default',
         summaryModel: c.summaryModel ? { provider: c.summaryModel.provider, model: c.summaryModel.model } : null,
         defaultModel: selection ? { provider: selection.provider, model: selection.model } : null,
@@ -853,7 +876,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 12_000 || typeof body.input_version !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(body.input_version)) bad('Invalid summary input.')
       const summaryConfig = configuration()
       const mode = summaryConfig.summaryMode || 'default'
-      if (!['default', 'model', 'deepseek-api'].includes(mode)) {
+      if (!['default', 'auxiliary', 'model', 'deepseek-api'].includes(mode)) {
         warnFailure('summary', 'admission', 'invalid_mode')
         throw new ReaderError(503, 'Select a summary model in Miniflux settings.')
       }
@@ -884,20 +907,29 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       }, signal)
       try {
         await verifyScope()
-        if (mode === 'default' || mode === 'model') {
-          const selection = mode === 'default' ? dependencies.defaultModel?.() : summaryConfig.summaryModel
+        if (mode !== 'deepseek-api') {
+          const native = mode === 'auxiliary' || (mode === 'default' && !!dependencies.getAuxiliaryResolver)
+          const resolve = native && dependencies.getAuxiliaryResolver?.()
+          const selection = native
+            ? await resolveAuxiliary(resolve, dependencies.defaultModel, signal)
+            : { route: mode === 'default' ? dependencies.defaultModel?.() : summaryConfig.summaryModel, configure: lowestEffort }
+          const { route } = selection
           const llm = dependencies.getLlm?.()
-          if (!selection?.provider || !selection?.model || !llm) throw new ReaderError(503, 'Select an available summary model in Miniflux settings or configure the DSH default model.')
+          if (!route?.provider || !route?.model || !llm) throw new ReaderError(503, 'Select an available summary model in Miniflux settings or configure the DSH default model.')
           if (mode === 'model') {
             const available = await abortableSummary(async () => {
-              if (!llm.listProviders().some(provider => provider.id === selection.provider)) return false
-              return (await llm.listModels(selection.provider)).some(model => model.id === selection.model)
+              if (!llm.listProviders().some(provider => provider.id === route.provider)) return false
+              return (await llm.listModels(route.provider)).some(model => model.id === route.model)
             }, signal)
             if (!available) throw new ReaderError(503, 'The selected summary model is no longer available. Choose another model in Miniflux settings.', { code: 'summary_model_unavailable' })
             signalCheck(signal)
           }
           attempt.stage = 'prepare'
-          const result = await hostSummary(llm, selection, body.prompt, signal, verifyScope, attempt)
+          const verifyDispatch = async () => {
+            await verifyScope()
+            if (native && resolve !== dependencies.getAuxiliaryResolver?.()) throw auxiliaryUnavailable()
+          }
+          const result = await hostSummary(llm, selection, body.prompt, signal, verifyDispatch, attempt)
           await verifyScope()
           return { entry_id: body.entry_id, input_version: body.input_version, ...result, truncated: false }
         }

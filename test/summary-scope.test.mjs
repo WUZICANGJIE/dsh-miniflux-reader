@@ -7,7 +7,7 @@ import { createAdapter } from '../src/client/adapter.js'
 const body = { entry_id: 4, input_version: 'fixture', prompt: 'Synthetic stored article.' }
 function fixture(mode = 'default') {
   const config = { baseUrl: 'https://one.test', summaryMode: mode, summaryModel: { provider: 'fixture', model: 'fixture' } }
-  const provider = { sends: 0 }
+  const provider = { sends: 0, resolve: async () => ({ route: config.summaryModel, configure: c => c }) }
   const llm = { listProviders: () => [{ id: 'fixture' }], listModels: async () => [{ id: 'fixture' }],
     async prepareCall() {
       await provider.prepare?.()
@@ -19,6 +19,7 @@ function fixture(mode = 'default') {
       } }
     } }
   const service = createMinifluxService(config, { env: {}, getLlm: () => llm, defaultModel: () => config.summaryModel,
+    getAuxiliaryResolver: () => provider.resolve,
     resolveCredential: async ref => {
       if (ref === 'DEEPSEEK_API_KEY') await provider.prepare?.()
       return { value: 'synthetic-token' }
@@ -46,7 +47,25 @@ for (const kind of ['missing', 'stale', 'unconfigured']) test(`summary admission
   assert.deepEqual((await res.json()).account_scope, kind === 'unconfigured' ? 'unconfigured' : scope)
 })
 
-for (const mode of ['default', 'model', 'deepseek-api']) {
+test('replacing a native preference registration while preparing cannot dispatch the old route', async () => {
+  const f = fixture()
+  f.provider.prepare = () => { f.provider.resolve = async () => ({ route: { provider: 'other', model: 'other' }, configure: c => c }) }
+  const response = await f.request(await f.scope())
+  assert.equal(f.provider.sends, 0)
+  assert.equal(response.status, 503)
+  assert.equal((await response.json()).code, 'auxiliary_unavailable')
+})
+
+test('losing the auxiliary service during preparation stops dispatch', async () => {
+  const f = fixture('auxiliary')
+  f.provider.prepare = () => { f.provider.resolve = undefined }
+  const response = await f.request(await f.scope())
+  assert.equal(f.provider.sends, 0)
+  assert.equal(response.status, 503)
+  assert.equal((await response.json()).code, 'auxiliary_unavailable')
+})
+
+for (const mode of ['default', 'model', 'auxiliary', 'deepseek-api']) {
   for (const phase of ['prepare', 'result']) test(`summary admission checks ${mode} account after pending ${phase}`, async () => {
     const f = fixture(mode)
     const entered = Promise.withResolvers(), release = Promise.withResolvers()

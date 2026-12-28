@@ -38,6 +38,7 @@ EXPECTED = {
         "locale/en.json",
         "locale/zh.json",
         "package.json",
+        "slot.js",
         "src/server/service.js",
     },
     "dsh-memory-viewer": {

@@ -286,6 +286,70 @@ async function pressModelKey(key, shiftKey = false) {
   return event.defaultPrevented
 }
 
+test('native tasks replace the reader picker without a second catalog request', async t => {
+  let loads = 0
+  for (const auxiliaryAvailable of [true, false]) {
+    const f = await fixture(t, { info: { nativeSummary: true, auxiliaryAvailable },
+      catalogLoader() { loads++; return catalog() } })
+    await f.refresh()
+    assert.equal(Boolean(f.input('summaryModel')), false)
+    assert.equal(f.buttons('Refresh models').length, 0)
+    assert.equal(loads, 0)
+    assert.equal(f.node().textContent.includes('Article summary settings are unavailable'), !auxiliaryAvailable)
+    assert.equal(f.node().textContent.includes('DSH default model'), auxiliaryAvailable)
+    await f.render({ locale: 'zh' })
+    assert.equal(f.node().textContent.includes('文章摘要设置不可用'), !auxiliaryAvailable)
+    assert.equal(f.node().textContent.includes('DSH 默认模型'), auxiliaryAvailable)
+    await f.click('保存并测试')
+    assert.deepEqual(f.mutations, [])
+    assert.equal(f.verified.length, 1)
+    await f.unmount()
+  }
+})
+
+test('adopting the native task is explicit and does not erase legacy choices or edit the task', async t => {
+  const pinned = { provider: 'custom', model: 'chosen' }
+  for (const [summaryMode, label] of [['model', 'chosen · custom'], ['auxiliary', 'Use auxiliary model'], ['deepseek-api', 'Legacy DeepSeek API']]) {
+    const f = await fixture(t, { info: { nativeSummary: true, auxiliaryAvailable: true },
+      value: { summaryMode, summaryModel: pinned } })
+    assert.equal(Boolean(f.input('summaryModel')), false)
+    assert.ok(f.node().textContent.includes(label))
+    await f.type('baseUrl', 'https://saved.test/')
+    await f.click('Save and test')
+    assert.equal(f.value().summaryMode, summaryMode)
+    assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['baseUrl'])
+    await f.click('Use Article summary settings')
+    assert.equal(f.mutations.length, 1)
+    await f.render({ locale: 'zh' })
+    assert.match(f.node().textContent, /保存后.*文章摘要/)
+    await f.click('放弃修改'); await f.click('放弃修改', true)
+    await f.click('改用「文章摘要」设置')
+    await f.click('保存并测试')
+    assert.deepEqual(f.mutations[1], { ops: [{ op: 'set', path: ['summaryMode'], value: 'default' }], revision: 3 })
+    assert.deepEqual(f.value().summaryModel, pinned)
+    assert.equal(f.buttons('改用「文章摘要」设置').length, 0)
+    await f.unmount()
+  }
+})
+
+test('hosts without explicit auxiliary support hide the choice without migrating a saved selection', async t => {
+  for (const auxiliaryAvailable of [undefined, false, 'true']) {
+    const f = await fixture(t, { info: { auxiliaryAvailable }, value: { summaryMode: 'auxiliary' } })
+    assert.ok(!(await f.choices()).includes('auxiliary'))
+    assert.equal(f.input('summaryModel').textContent, 'Use auxiliary model (Unavailable)')
+    await f.render({ locale: 'zh' })
+    assert.equal(f.input('summaryModel').textContent, '使用辅助模型（不可用）')
+    await f.type('baseUrl', 'https://saved.test/')
+    await f.click('保存并测试')
+    assert.equal(f.value().summaryMode, 'auxiliary')
+    assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['baseUrl'])
+    await f.type('summaryModel', 'default')
+    await f.click('保存并测试')
+    assert.equal(f.value().summaryMode, 'default')
+    await f.unmount()
+  }
+})
+
 test('reopening focuses the selected model; Tab leaves without accepting another row', async t => {
   const f = await fixture(t)
   const trigger = f.input('summaryModel')

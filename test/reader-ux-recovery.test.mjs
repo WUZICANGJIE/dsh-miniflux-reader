@@ -38,6 +38,25 @@ test('failed summaries retain a bounded backend reason, remain deduplicated, and
   }
 })
 
+test('an unavailable auxiliary model has a localized recovery message without resending', async () => {
+  let calls = 0
+  const controller = I.createHandoffController({ getScope: () => 'A', requestSummary: async () => {
+    calls++
+    throw Object.assign(new Error(), { body: { code: 'auxiliary_unavailable', detail: 'Backend fallback text' }, status: 503 })
+  } })
+  try {
+    await controller.start({ kind: 'summarize', article, scopeKey: 'A' }); await tick()
+    const [articleSummary] = Object.values(controller.getSummaries())
+    for (const [locale, expected] of [['zh', /辅助模型不可用.*摘要模型/], ['en', /auxiliary model is unavailable.*summary model/]]) {
+      I.applyLocale(locale)
+      const html = renderToStaticMarkup(React.createElement(I.ReaderView, { state: view({ articleSummary }), actions: {} }))
+      assert.match(html.match(/data-summary-error="true"[^>]*>([^<]*)/)?.[1] || '', expected)
+      assert.doesNotMatch(html, /Backend fallback text/)
+    }
+    assert.equal(calls, 1)
+  } finally { I.applyLocale('en'); controller.dispose() }
+})
+
 test('article retry preserves selection, coalesces double clicks and never repeats click-read writes', async () => {
   const library = createLibrary({ count: 6, newest: 106 })
   const store = I.createReaderStore({ rest: library.rest, scope: { profile: 'default' }, autoRead: 'off', isVisible: () => false })

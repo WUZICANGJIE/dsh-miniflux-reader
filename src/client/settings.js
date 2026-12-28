@@ -176,12 +176,14 @@ export function createSettingsPage(React, P) {
       document.addEventListener('visibilitychange', refreshVisible)
       return () => { window.removeEventListener('focus', refreshVisible); document.removeEventListener('visibilitychange', refreshVisible) }
     }, [])
+    const nativeSummary = info.nativeSummary === true
     useEffect(() => {
+      if (nativeSummary) return
       let latest = true
       setCatalog(previous => ({ ...previous, status: previous.value ? 'ready' : 'loading', refreshing: true }))
       host.models().then(value => { if (latest && current()) setCatalog({ status: 'ready', value }) }, () => { if (latest && current()) setCatalog(previous => ({ ...previous, status: 'error', refreshing: false })) })
       return () => { latest = false }
-    }, [host, refresh])
+    }, [host, refresh, nativeSummary])
     useEffect(() => {
       let latest = true
       const ref = editor.draft.apiKeyEnv.trim()
@@ -196,8 +198,12 @@ export function createSettingsPage(React, P) {
       const group = groups.find(group => group.id === selection.provider)
       return `${group?.models.find(model => model.id === selection.model)?.name || selection.model} · ${group?.name || selection.provider}`
     }
+    const modeLabel = {
+      default: nativeSummary ? L.adoptTask : L.follow, model: L.summaryModel, 'deepseek-api': L.api,
+      auxiliary: info.auxiliaryAvailable === true ? L.auxiliary : L.auxiliaryUnavailable,
+    }
     const display = (value, field) => field === 'summaryModel' ? (value ? modelName(value) : '—')
-      : field === 'summaryMode' ? value === 'default' ? L.follow : value === 'deepseek-api' ? L.api : L.summaryModel : value || '—'
+      : field === 'summaryMode' ? modeLabel[value] : value || '—'
     const reset = () => {
       const next = form.getSnapshot()
       const value = settingsValue(next.value)
@@ -385,7 +391,15 @@ export function createSettingsPage(React, P) {
       return { items, size }
     }, [groups, selected, selectedMissing, catalog.status, L])
     const selectedItem = items.find(item => item.id === selected)
-    const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel) : selectedItem?.text ?? L.api
+    const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel)
+      : selectedItem?.text ?? modeLabel[editor.draft.summaryMode]
+    const legacySummary = editor.base.summaryMode === 'model'
+      ? modelName(editor.base.summaryModel) : modeLabel[editor.base.summaryMode]
+    const migration = nativeSummary && editor.base.summaryMode !== 'default' && h('section', { className: 'mf-settings-field-heading' },
+      h('p', null, L.legacySummary, ' ', legacySummary),
+      editor.draft.summaryMode === 'default' ? h('p', { role: 'status' }, L.adoptionPending)
+        : button(L.adoptTask, () => edit({ draft: { ...editorRef.current.draft, summaryMode: 'default' } }, 'summaryMode'),
+          { variant: 'outline', disabled: !!busy || !writable || !info.auxiliaryAvailable }))
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
     return h('section', { ref: section, lang, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
@@ -406,7 +420,8 @@ export function createSettingsPage(React, P) {
             legacy && h('p', null, L.legacy),
             h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
               prepareKey && h('p', null, L.newRefHelp))),
-          h('section', { className: 'mf-settings-group', 'aria-label': L.summary },
+          nativeSummary && h('p', { role: 'status' }, info.auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
+          nativeSummary ? migration : h('section', { className: 'mf-settings-group', 'aria-label': L.summary },
             field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items, size, value: selected, label: selectedLabel,
               field: L.summaryModel, 'aria-label': `${L.summaryModel}: ${selectedItem?.label ?? selectedLabel}`, disabled: !!busy || !writable,
               onChange: value => {

@@ -24,6 +24,10 @@ Restart DSH and reload the page.
 
 Reading alone makes no model calls. **Summarize** sends the article text to your selected model provider. The legacy `deepseek-api` setting sends it directly to the DeepSeek API. DSH stores the token in its credential store.
 
+In DSH 0.4, choose a model and reasoning level under **Article summary** in the plugin settings. Summaries run outside chat, so the primary model is the DSH default. The reader uses its lowest supported reasoning level by default. **Use auxiliary model** follows **Settings → Models** and may change providers. If Automatic finds no match, DSH uses the primary model. DSH 0.3 keeps the **Summary model** menu.
+
+Upgrading preserves a pinned model, the trial’s auxiliary model or a direct API connection. To switch, check the provider under **Article summary**, click **Use Article summary settings**, then **Save and test**.
+
 <details>
 <summary>What does “Mark all read” cover?</summary>
 
