@@ -400,6 +400,8 @@ export function createSettingsPage(React, P) {
       editor.draft.summaryMode === 'default' ? h('p', { role: 'status' }, L.adoptionPending)
         : button(L.adoptTask, () => edit({ draft: { ...editorRef.current.draft, summaryMode: 'default' } }, 'summaryMode'),
           { variant: 'outline', disabled: !!busy || !writable || !info.auxiliaryAvailable }))
+    // Keep write receipts for recovery, not as extra progress lines during the check.
+    const showReceipts = !busy && result?.connection !== 'connected'
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
     return h('section', { ref: section, lang, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
@@ -437,13 +439,17 @@ export function createSettingsPage(React, P) {
             catalog.status === 'ready' && !groups.length && h('p', null, L.modelEmpty),
             catalog.value?.failures?.length > 0 && h('p', { role: 'status' }, L.modelFailures, ' ', catalog.value.failures.map(group => group.name).join(', ')))),
         h('footer', { className: 'mf-settings-actions' },
-          h('div', { className: 'mf-settings-action-buttons' },
+          h('div', { className: 'mf-settings-action-buttons',
+            'data-result-size': `${L.connected}\n${origin(editor.draft.baseUrl || info.baseUrl)}` },
             h('div', { role: resultError ? 'alert' : 'status', className: `mf-settings-result${resultError ? ' mf-settings-error' : ''}`, 'data-connection-result': result?.connection },
               result ? h(React.Fragment, null,
-                result.preparedRef && h('p', null, L.preparedRef, ' ', result.preparedRef),
-                result.connection !== 'connected' && result.config && h('p', null, '✓ ', L.configSaved),
-                result.connection !== 'connected' && result.key && h('p', null, result.key === 'keySaved' ? '✓ ' : '⚠ ', L[result.key], result.ref && ' ' + result.ref),
-                result.connection && h('p', null, result.connection === 'connected' ? '✓ ' : '', L[result.connection], result.target && h('span', { className: 'mf-settings-target' }, result.target)))
+                showReceipts && result.preparedRef && h('p', null, L.preparedRef, ' ', result.preparedRef),
+                showReceipts && result.config && h('p', null, '✓ ', L.configSaved),
+                showReceipts && result.key && h('p', null, result.key === 'keySaved' ? '✓ ' : '⚠ ', L[result.key], result.ref && ' ' + result.ref),
+                result.connection && h('p', null,
+                  result.connection === 'connected' && h('span', { className: 'mf-settings-check', 'aria-hidden': true },
+                    P.IconCheckOutlineRegular ? h(P.IconCheckOutlineRegular, { size: 12 }) : '✓'),
+                  L[result.connection], result.target && h('span', { className: 'mf-settings-target' }, result.target)))
                 : dirty && h('span', { className: 'mf-settings-dirty' }, L.dirty)),
             dirty && button(L.discard, () => setConfirm(true), { className: 'mf-settings-discard' }),
             h(P.Button, { type: 'submit', variant: 'primary', className: 'mf-settings-save', disabled: !!busy || dirty && !writable || conflict }, busy === 'save' ? L.saving : busy === 'test' ? L.testing : L.save)))),

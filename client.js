@@ -5973,6 +5973,7 @@
           { variant: "outline", disabled: !!busy || !writable || !info.auxiliaryAvailable }
         )
       );
+      const showReceipts = !busy && result?.connection !== "connected";
       const resultError = ["keyFailed", "destinationUnconfirmed"].includes(result?.key) || result?.connection && !["connected", "testing"].includes(result.connection);
       return h(
         "section",
@@ -6069,17 +6070,31 @@
             { className: "mf-settings-actions" },
             h(
               "div",
-              { className: "mf-settings-action-buttons" },
+              {
+                className: "mf-settings-action-buttons",
+                "data-result-size": `${L.connected}
+${origin(editor.draft.baseUrl || info.baseUrl)}`
+              },
               h(
                 "div",
                 { role: resultError ? "alert" : "status", className: `mf-settings-result${resultError ? " mf-settings-error" : ""}`, "data-connection-result": result?.connection },
                 result ? h(
                   React.Fragment,
                   null,
-                  result.preparedRef && h("p", null, L.preparedRef, " ", result.preparedRef),
-                  result.connection !== "connected" && result.config && h("p", null, "\u2713 ", L.configSaved),
-                  result.connection !== "connected" && result.key && h("p", null, result.key === "keySaved" ? "\u2713 " : "\u26A0 ", L[result.key], result.ref && " " + result.ref),
-                  result.connection && h("p", null, result.connection === "connected" ? "\u2713 " : "", L[result.connection], result.target && h("span", { className: "mf-settings-target" }, result.target))
+                  showReceipts && result.preparedRef && h("p", null, L.preparedRef, " ", result.preparedRef),
+                  showReceipts && result.config && h("p", null, "\u2713 ", L.configSaved),
+                  showReceipts && result.key && h("p", null, result.key === "keySaved" ? "\u2713 " : "\u26A0 ", L[result.key], result.ref && " " + result.ref),
+                  result.connection && h(
+                    "p",
+                    null,
+                    result.connection === "connected" && h(
+                      "span",
+                      { className: "mf-settings-check", "aria-hidden": true },
+                      P.IconCheckOutlineRegular ? h(P.IconCheckOutlineRegular, { size: 12 }) : "\u2713"
+                    ),
+                    L[result.connection],
+                    result.target && h("span", { className: "mf-settings-target" }, result.target)
+                  )
                 ) : dirty && h("span", { className: "mf-settings-dirty" }, L.dirty)
               ),
               dirty && button(L.discard, () => setConfirm(true), { className: "mf-settings-discard" }),
@@ -6281,19 +6296,41 @@
 .mf-settings p + p { margin-top: 4px; }
 .mf-settings .mf-settings-error, .mf-settings .mf-settings-error p { color: var(--dsw-alias-state-error-primary); }
 .mf-settings-notice { border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xl, 20px); padding: 12px; }
-.mf-settings-result { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
+.mf-settings-result { grid-area: 1 / 1 / 3 / 2; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
 .mf-settings-result[data-connection-result=connected] p { color: var(--dsw-alias-state-success-primary); }
 .mf-settings-target { display: block; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
 .mf-settings-diff { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
 .mf-settings-diff dt { font-weight: 500; }
 .mf-settings-diff dd { margin: 4px 0 12px; color: var(--dsw-alias-label-secondary); }
-.mf-settings-actions { padding-top: 16px; }
+.mf-settings-actions { padding-top: 16px; container-type: inline-size; }
 .mf-settings-dirty { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.mf-settings-action-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
-.mf-settings-result:empty { flex-basis: 0; }
+/* Only feedback spans the second track, so a long error grows below the buttons. */
+.mf-settings-action-buttons {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto 1fr;
+  align-items: center; min-height: 36px;
+}
+/* Match the check (12px + 3px gap), label and address wrapping before /status returns. */
+.mf-settings-action-buttons::before {
+  content: attr(data-result-size); visibility: hidden; grid-area: 1 / 1 / 2 / 3;
+  font-size: 12px; line-height: 18px; text-indent: 15px; white-space: pre-line; overflow-wrap: anywhere;
+  /* Limit only the invisible reservation, never the address or a recovery message. */
+  max-height: 72px; overflow: clip;
+}
+.mf-settings-check { display: inline-flex; align-items: center; vertical-align: top; height: 18px; margin-inline-end: 3px; }
+.mf-settings-discard { grid-area: 1 / 2; margin-inline-start: 12px; }
+.mf-settings-save { grid-area: 1 / 3; margin-inline-start: 12px; }
 .mf-settings-action-buttons button { height: 34px; padding-inline: 12px; font-size: 13px; }
 .mf-settings .mf-settings-save { min-width: 144px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
 .mf-settings:lang(zh) .mf-settings-save { min-width: 104px; }
+@container (max-width: 400px) {
+  /* Discard already indicates unsaved changes. Keep real errors below both controls. */
+  .mf-settings-dirty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .mf-settings .mf-settings-discard { grid-column: 1 / 3; justify-self: end; margin: 0; max-width: 100%; padding-inline: 6px; }
+  .mf-settings-action-buttons:has(.mf-settings-discard) .mf-settings-result { grid-area: 2 / 1 / 3 / -1; }
+}
+@container (max-width: 300px) {
+  .mf-settings:lang(en) .mf-settings-save { min-width: 116px; }
+}
 @media (hover: hover) { .mf-settings .mf-settings-save:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } }
 .mf-settings-confirm { max-width: 440px; }
 @media (pointer: coarse) { .mf-settings-input input { font-size: 16px; } }

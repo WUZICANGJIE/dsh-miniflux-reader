@@ -227,6 +227,50 @@ test('same-revision refusal is not mislabeled as a conflict; draft remains edita
   assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
 })
 
+test('connection feedback reserves two lines before the first check and throughout a retry', async t => {
+  const style = document.createElement('style')
+  style.textContent = await readFile(new URL('../src/client/styles.css', import.meta.url), 'utf8')
+  document.head.append(style)
+  t.after(() => style.remove())
+  const f = await fixture(t)
+  const row = f.node().querySelector('.mf-settings-action-buttons')
+  const feedback = row.querySelector('.mf-settings-result')
+  const assertReserved = () => {
+    const layout = window.getComputedStyle(row)
+    assert.equal(parseFloat(layout.minHeight), 2 * parseFloat(window.getComputedStyle(feedback).lineHeight))
+    assert.equal(window.getComputedStyle(feedback).maxHeight, '', 'long errors can grow')
+  }
+  assertReserved()
+  await f.click('Save and test')
+  assertReserved()
+  const retry = Promise.withResolvers()
+  f.state.onCheck = () => retry.promise
+  await f.click('Save and test')
+  assert.equal(feedback.dataset.connectionResult, 'testing')
+  assertReserved()
+  await act(async () => retry.resolve())
+  assert.equal(feedback.dataset.connectionResult, 'connected')
+  assertReserved()
+})
+
+test('save and test shows one current result, not interim recovery warnings or stacked receipts', async t => {
+  const save = Promise.withResolvers(), check = Promise.withResolvers()
+  const f = await fixture(t, { value: { baseUrl: '' }, info: { baseUrl: '', nativeSummary: true, auxiliaryAvailable: true },
+    onMutate: () => save.promise, onCheck: () => check.promise })
+  const result = () => f.node().querySelector('.mf-settings-result')
+  await f.type('baseUrl', 'https://first.test')
+  await f.type('token', 'synthetic-first')
+  await f.click('Save and test')
+  assert.equal(f.buttons('Saving…')[0].disabled, true)
+  assert.doesNotMatch(result().textContent, /Activation was not confirmed|MINIFLUX_API_KEY/)
+  await act(async () => save.resolve())
+  assert.equal(f.buttons('Testing…')[0].disabled, true)
+  assert.equal(result().textContent, 'Testing…https://first.test')
+  await act(async () => check.resolve())
+  assert.match(result().textContent, /Connection verifiedhttps:\/\/first.test/)
+  assert.equal(f.buttons('Save and test')[0].disabled, false)
+})
+
 test('credential failure and connection failure distinguish already-saved settings from pending token', async t => {
   const f = await fixture(t, { keyFailure: true })
   await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
