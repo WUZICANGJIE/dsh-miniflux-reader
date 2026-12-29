@@ -12,7 +12,6 @@ export function validateConnection(baseUrl, ref) {
 const fields = ['baseUrl', 'apiKeyEnv', 'summaryMode', 'summaryModel']
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const changed = (a, b) => fields.filter(field => !same(a[field], b[field]))
-export const modelKey = model => JSON.stringify([model.provider, model.model])
 export function settingsValue(value = {}) {
   return { baseUrl: value.baseUrl || '', apiKeyEnv: value.apiKeyEnv ?? 'MINIFLUX_API_KEY',
     summaryMode: value.summaryMode || 'default', summaryModel: value.summaryModel ? { provider: value.summaryModel.provider, model: value.summaryModel.model } : null }
@@ -35,91 +34,6 @@ function connectionEdits({ base, draft, token }, info, snapshot) {
 export function createSettingsPage(React, P) {
   const h = React.createElement
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } = React
-  function ModelRows({ items, size, value, field, close, onChange }) {
-    const [cursor, setCursor] = useState(value)
-    const focused = useRef(null)
-    const viewport = useRef(null)
-    const [first, setFirst] = useState(0)
-    const active = React.useMemo(() => Math.max(0, items.findIndex(item => item.id === cursor && !item.disabled)), [items, cursor])
-    const checkedIndex = React.useMemo(() => items.findIndex(item => item.id === value), [items, value])
-    const rowHeight = 34
-    function reveal() {
-      const list = viewport.current
-      const top = active * rowHeight
-      if (top < list.scrollTop) list.scrollTop = top
-      else if (top + rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + rowHeight - list.clientHeight
-      setFirst(Math.floor(list.scrollTop / rowHeight))
-      focused.current?.focus({ preventScroll: true })
-    }
-    useLayoutEffect(reveal, [active, items[active].id])
-
-    function navigate(event) {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return
-      // DSH Menu normally activates the focused row on Tab. Instead let the
-      // browser traverse from the trigger, not the end of the portal.
-      if (event.key === 'Tab') {
-        event.stopPropagation()
-        close()
-        return
-      }
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-      event.stopPropagation()
-      event.preventDefault()
-      const step = event.key === 'ArrowUp' || event.key === 'End' ? -1 : 1
-      let next = event.key === 'Home' ? -1 : event.key === 'End' ? items.length : active
-      do { next = (next + step + items.length) % items.length } while (items[next].disabled)
-      if (next === active) reveal()
-      else setCursor(items[next].id)
-    }
-
-    // Disabled buttons can suppress mousedown but still blur the focused model.
-    function keepModelFocus(event) {
-      if (event.pointerType === 'mouse' && event.button === 0) event.preventDefault()
-    }
-
-    // The 360px menu shows at most 12 partial rows. Keep the focused and
-    // checked rows mounted even when the mouse scrolls far away from them.
-    const visible = new Set([active])
-    if (checkedIndex >= 0) visible.add(checkedIndex)
-    for (let i = Math.max(0, first - 6); i < Math.min(items.length, first + 18); i++) visible.add(i)
-    const rows = [...visible].sort((a, b) => a - b).map(index => {
-      const item = items[index]
-      const style = { top: index * rowHeight, height: rowHeight }
-      const onPointerDown = item.disabled ? keepModelFocus : undefined
-      if (item.provider) return h('div', { key: item.id, style, onPointerDown, 'data-model-provider': item.provider, title: item.text }, item.text)
-      const checked = value === item.id
-      return h(P.Button, { key: item.id, style, onPointerDown, type: 'button', variant: 'ghost', role: 'menuitemradio',
-        'aria-checked': checked, 'aria-label': item.label, title: item.label, tabIndex: -1, disabled: item.disabled,
-        'aria-posinset': item.position, 'aria-setsize': size,
-        ref: index === active ? focused : null,
-        onClick: () => { if (!checked) onChange(item.id); close() } },
-        h('span', { className: 'mf-settings-model-value', 'data-model-choice': item.id }, item.text),
-        checked && P.IconCheckOutlineRegular && h(P.IconCheckOutlineRegular, { size: 14, 'aria-hidden': true }))
-    })
-    return h('div', { ref: viewport, role: 'group', 'aria-label': field, onKeyDown: navigate,
-      onScroll: event => setFirst(Math.floor(event.currentTarget.scrollTop / rowHeight)) },
-      h('div', { style: { position: 'relative', height: items.length * rowHeight } }, rows))
-  }
-
-  function ModelPicker({ items, size, value, label, field, disabled, onChange, ...attrs }) {
-    const [open, setOpen] = useState(false)
-    const anchor = useRef(null)
-    const close = () => {
-      setOpen(false)
-      anchor.current?.focus({ preventScroll: true })
-    }
-    useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-    return h(P.Menu, { open, portal: true, autoFocus: false, minWidthFromAnchor: true,
-      className: 'mf-settings-model-picker', listClassName: 'mf-settings-model-menu',
-      onClose: () => setOpen(false), returnFocus: () => anchor.current,
-      anchor: h(P.Button, { ...attrs, ref: anchor, type: 'button', variant: 'outline', className: 'mf-settings-model-trigger',
-        value, disabled, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(previous => !previous),
-        onKeyDown: event => {
-          if (!event.nativeEvent.isComposing && !open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true) }
-        } }, h('span', { className: 'mf-settings-model-value', title: label }, label),
-        P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true })) },
-      h(ModelRows, { items, size, value, field, close, onChange }))
-  }
   function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
     const snapshot = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot())
     // Values and their revision MUST come from the same accepted native snapshot.
@@ -138,7 +52,6 @@ export function createSettingsPage(React, P) {
     const [confirm, setConfirm] = useState(false)
     const [result, setResult] = useState(() => editor.saveResult || null)
     const [refresh, setRefresh] = useState(0)
-    const [catalog, setCatalog] = useState({ status: 'loading' })
     const [credential, setCredential] = useState({ status: 'loading' })
     const active = () => alive.current && current()
     const update = value => {
@@ -176,14 +89,6 @@ export function createSettingsPage(React, P) {
       document.addEventListener('visibilitychange', refreshVisible)
       return () => { window.removeEventListener('focus', refreshVisible); document.removeEventListener('visibilitychange', refreshVisible) }
     }, [])
-    const nativeSummary = info.nativeSummary === true
-    useEffect(() => {
-      if (nativeSummary) return
-      let latest = true
-      setCatalog(previous => ({ ...previous, status: previous.value ? 'ready' : 'loading', refreshing: true }))
-      host.models().then(value => { if (latest && current()) setCatalog({ status: 'ready', value }) }, () => { if (latest && current()) setCatalog(previous => ({ ...previous, status: 'error', refreshing: false })) })
-      return () => { latest = false }
-    }, [host, refresh, nativeSummary])
     useEffect(() => {
       let latest = true
       const ref = editor.draft.apiKeyEnv.trim()
@@ -191,16 +96,12 @@ export function createSettingsPage(React, P) {
       if (validRef(ref)) host.credential(ref).then(value => { if (latest && current()) setCredential({ status: 'ready', ref, ...value }) }, () => { if (latest && current()) setCredential(previous => ({ ...previous, status: 'error', ref })) })
       return () => { latest = false }
     }, [host, editor.draft.apiKeyEnv, refresh])
-    const groups = catalog.value?.groups || []
-    const available = selection => groups.some(group => group.id === selection?.provider && group.models.some(model => model.id === selection.model))
-    const modelName = selection => {
-      if (!selection?.provider || !selection?.model) return L.noDefault
-      const group = groups.find(group => group.id === selection.provider)
-      return `${group?.models.find(model => model.id === selection.model)?.name || selection.model} · ${group?.name || selection.provider}`
-    }
+    const modelName = selection => selection?.provider && selection?.model
+      ? `${selection.model} · ${selection.provider}` : L.noDefault
+    const auxiliaryAvailable = info.auxiliaryAvailable === true
     const modeLabel = {
-      default: nativeSummary ? L.adoptTask : L.follow, model: L.summaryModel, 'deepseek-api': L.api,
-      auxiliary: info.auxiliaryAvailable === true ? L.auxiliary : L.auxiliaryUnavailable,
+      default: L.adoptTask, model: L.summaryModel, 'deepseek-api': L.api,
+      auxiliary: auxiliaryAvailable ? L.auxiliary : L.auxiliaryUnavailable,
     }
     const display = (value, field) => field === 'summaryModel' ? (value ? modelName(value) : '—')
       : field === 'summaryMode' ? modeLabel[value] : value || '—'
@@ -250,8 +151,6 @@ export function createSettingsPage(React, P) {
       if (!validToken(token)) invalid.token = 'invalidKey'
       if (switchConnection && !token) invalid.token = 'destinationToken'
       if (token && !prepareKey && credential.status === 'ready' && !credential.writable) invalid.token = 'keyReadOnly'
-      if (next.summaryMode === 'model' && changed(previous.base, next).some(field => ['summaryMode', 'summaryModel'].includes(field)) &&
-        (!catalog.value || !available(next.summaryModel))) invalid.summaryModel = 'invalidModel'
       if (Object.keys(invalid).length) {
         setErrors(invalid)
         if (invalid.apiKeyEnv) advanced.current.open = true
@@ -367,39 +266,13 @@ export function createSettingsPage(React, P) {
     const tokenConfigured = !switchConnection && (legacy || credential.status === 'ready' && credential.configured)
     const tokenReadOnly = !switchConnection && !legacy && credential.status === 'ready' && !credential.writable
     const tokenStatus = editor.token ? L.pendingKey : tokenReadOnly ? L.keyReadOnly : tokenConfigured ? L.savedKey : credential.status === 'loading' ? L.checkingKey : credential.status === 'error' ? L.unknownKey : L.missingKey
-    const selected = editor.draft.summaryMode === 'model' && editor.draft.summaryModel ? modelKey(editor.draft.summaryModel) : editor.draft.summaryMode
-    const selectedMissing = editor.draft.summaryMode === 'model' && !available(editor.draft.summaryModel)
-    const selectedUnavailable = selectedMissing && catalog.status === 'ready'
-    const { items, size } = React.useMemo(() => {
-      const items = [{ id: 'default', text: L.follow, label: L.follow, position: 1 }]
-      let size = 1
-      for (const group of groups) {
-        items.push({ id: `provider:${group.id}`, provider: group.id, disabled: true, text: group.name })
-        const names = new Map()
-        for (const model of group.models) names.set(model.name, (names.get(model.name) || 0) + 1)
-        for (const model of group.models) {
-          const id = modelKey({ provider: group.id, model: model.id })
-          const text = names.get(model.name) > 1 ? `${model.name} (${model.id})` : model.name
-          items.push({ id, text, label: `${text} · ${group.name}`, position: ++size })
-        }
-      }
-      if (selectedMissing) {
-        const status = catalog.status === 'loading' ? L.modelLoading : catalog.status === 'error' ? L.modelError : L.unavailable
-        const text = `${modelName(editor.draft.summaryModel)} (${status})`
-        items.push({ id: selected, text, label: text, disabled: true, position: ++size })
-      }
-      return { items, size }
-    }, [groups, selected, selectedMissing, catalog.status, L])
-    const selectedItem = items.find(item => item.id === selected)
-    const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel)
-      : selectedItem?.text ?? modeLabel[editor.draft.summaryMode]
     const legacySummary = editor.base.summaryMode === 'model'
       ? modelName(editor.base.summaryModel) : modeLabel[editor.base.summaryMode]
-    const migration = nativeSummary && editor.base.summaryMode !== 'default' && h('section', { className: 'mf-settings-field-heading' },
+    const migration = editor.base.summaryMode !== 'default' && h('section', { className: 'mf-settings-field-heading' },
       h('p', null, L.legacySummary, ' ', legacySummary),
       editor.draft.summaryMode === 'default' ? h('p', { role: 'status' }, L.adoptionPending)
         : button(L.adoptTask, () => edit({ draft: { ...editorRef.current.draft, summaryMode: 'default' } }, 'summaryMode'),
-          { variant: 'outline', disabled: !!busy || !writable || !info.auxiliaryAvailable }))
+          { variant: 'outline', disabled: !!busy || !writable || !auxiliaryAvailable }))
     // Keep write receipts for recovery, not as extra progress lines during the check.
     const showReceipts = !busy && result?.connection !== 'connected'
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
@@ -422,22 +295,8 @@ export function createSettingsPage(React, P) {
             legacy && h('p', null, L.legacy),
             h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
               prepareKey && h('p', null, L.newRefHelp))),
-          nativeSummary && h('p', { role: 'status' }, info.auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
-          nativeSummary ? migration : h('section', { className: 'mf-settings-group', 'aria-label': L.summary },
-            field(L.summaryModel, 'summaryModel', h(ModelPicker, { ...attrs('summaryModel'), items, size, value: selected, label: selectedLabel,
-              field: L.summaryModel, 'aria-label': `${L.summaryModel}: ${selectedItem?.label ?? selectedLabel}`, disabled: !!busy || !writable,
-              onChange: value => {
-                const specific = value.startsWith('[') ? JSON.parse(value) : null
-                edit({ draft: { ...editorRef.current.draft, summaryMode: specific ? 'model' : value,
-                  summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel } }, 'summaryModel')
-              } }),
-              button(L.modelRefresh, () => setRefresh(n => n + 1), { size: 'sm', className: 'mf-settings-refresh', disabled: !!busy || catalog.status === 'loading' || catalog.refreshing })),
-            catalog.status !== 'ready' ? h('p', { role: 'status' }, catalog.status === 'loading' ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError)
-              : editor.draft.summaryMode === 'default' ? h('p', { 'data-summary-default-model': true }, L.current, ': ', modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`)
-                : editor.draft.summaryMode === 'model' && h('p', { role: 'status', className: selectedUnavailable ? 'mf-settings-error' : undefined },
-                  selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`),
-            catalog.status === 'ready' && !groups.length && h('p', null, L.modelEmpty),
-            catalog.value?.failures?.length > 0 && h('p', { role: 'status' }, L.modelFailures, ' ', catalog.value.failures.map(group => group.name).join(', ')))),
+          h('p', { role: 'status' }, auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
+          migration),
         h('footer', { className: 'mf-settings-actions' },
           h('div', { className: 'mf-settings-action-buttons',
             'data-result-size': `${L.connected}\n${origin(editor.draft.baseUrl || info.baseUrl)}` },

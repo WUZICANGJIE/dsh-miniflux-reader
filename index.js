@@ -2,7 +2,7 @@ import { createMinifluxService, isAbortError, parseRequestJSON, ReaderError, war
 import z from '@deepseek-ai/schemastery'
 
 // Keep the two Loader entries independent during concurrent hot activation.
-// DSH supplies these public modules from its own profile. They don't exist on 0.3.
+// DSH 0.4 supplies this public module from its own profile (absent in standalone unit tests).
 const api = await import('@deepseek-ai/dsh-auxiliary-model').catch(error => {
   if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("'@deepseek-ai/dsh-auxiliary-model'")) throw error
 })
@@ -115,10 +115,9 @@ export function makeRoutes(service) {
   }))
 }
 
-// An absent binding means 0.3. A binding with no active registration means
-// 0.4 must stop: resolve() alone would silently use the primary model.
+// A binding with no active registration must stop: resolve() alone would silently use the primary model.
 export function bindSummarySlot(ctx, mode, AuxiliaryModel = api?.AuxiliaryModel) {
-  if (!AuxiliaryModel) return
+  if (!AuxiliaryModel) return () => undefined
   const id = 'miniflux-summary'
   const slot = AuxiliaryModel.bindSlot(ctx, {
     id, label: { en: 'Article summary', zh: '文章摘要' },

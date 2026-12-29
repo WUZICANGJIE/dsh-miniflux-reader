@@ -1,6 +1,6 @@
 {
   "name": "dsh-miniflux-reader",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "type": "module",
   "description": "Read, search and star articles from your Miniflux feeds.",
   "license": "SEE LICENSE IN LICENSE",
@@ -25,7 +25,8 @@
     "NOTICE"
   ],
   "engines": {
-    "node": ">=24.9.0"
+    "node": ">=24.9.0",
+    "dsh": ">=0.4.0-rc.1"
   },
   "dsh": {
     "bundle": {

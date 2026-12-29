@@ -6,13 +6,13 @@
 
 ![Miniflux 阅读器：订阅列表、文章正文和摘要（示例数据）](https://raw.githubusercontent.com/WUZICANGJIE/dsh-miniflux-reader/main/docs/images/overview.png)
 
-## 安装
+## 安装（DSH Web 0.4）
 
 ```sh
 dsh plugin --profile web add dsh-miniflux-reader
 ```
 
-重启 DSH，刷新网页。
+刷新 DSH 网页。
 
 ## 开始使用
 
@@ -24,7 +24,7 @@ dsh plugin --profile web add dsh-miniflux-reader
 
 普通阅读不调用模型。点「总结」会把正文发给你选择的模型供应商；旧版 `deepseek-api` 配置则直连 DeepSeek API。令牌保存在 DSH 凭据库。
 
-在 DSH 0.4 的插件设置里，可为「文章摘要」单独选模型和推理等级。摘要不关联对话，默认用 DSH 默认模型和它支持的最低推理等级。选「使用辅助模型」会跟随 **设置 → 模型**，供应商可能不同；自动模式找不到候选时会用主模型。DSH 0.3 仍用「摘要模型」菜单。
+在插件设置里，可为「文章摘要」单独选模型和推理等级。摘要不关联对话，默认用 DSH 默认模型和它支持的最低推理等级。选「使用辅助模型」会跟随 **设置 → 模型**，供应商可能不同；自动模式找不到候选时会用主模型。
 
 升级后，原来固定的模型、试用版辅助模型或直连 API 会继续生效。要切换，先确认「文章摘要」里的供应商，再点 **改用「文章摘要」设置** 和 **保存并测试**。
 

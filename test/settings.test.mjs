@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { JSDOM } from 'jsdom'
-import { createSettingsPage, modelKey } from '../src/client/settings.js'
+import { createSettingsPage } from '../src/client/settings.js'
 import { createSettingsMemory, createSettingsHost } from '../src/client/settings-host.js'
 import { createMinifluxService } from '../src/server/service.js'
 
@@ -22,10 +22,6 @@ const P = {
     h('button', { onClick: onClose }, 'Close')) : null,
 }
 const Settings = createSettingsPage(React, P)
-const catalog = () => ({ default: { provider: 'account', model: 'flash' }, groups: [
-  { id: 'account', name: 'DeepSeek account', models: [{ id: 'flash', name: 'DeepSeek Flash' }] },
-  { id: 'custom', name: 'My provider', models: [{ id: 'chosen', name: 'Chosen model' }] },
-], failures: [] })
 
 async function fixture(t, options = {}) {
   const credentials = new Map([['FIXTURE_KEY', 'synthetic-old-key'], ['OTHER_KEY', 'synthetic-other-key']])
@@ -33,7 +29,7 @@ async function fixture(t, options = {}) {
   const calls = [], mutations = [], listeners = new Set(), updates = new Set()
   let value = { baseUrl: 'https://saved.test', apiKeyEnv: 'FIXTURE_KEY', summaryMode: 'default', summaryModel: null, ...options.value }
   let snapshot = { status: 'ready', value, writable: options.writable ?? true, revision: 2 }
-  const state = { accepted: true, keyFailure: false, connectionFailure: false, catalog: catalog(), ...options }
+  const state = { accepted: true, keyFailure: false, connectionFailure: false, ...options }
   const form = { getSnapshot: () => snapshot, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
     mutate: async (ops, revision) => {
       calls.push('config'); mutations.push({ ops, revision })
@@ -48,7 +44,7 @@ async function fixture(t, options = {}) {
   const publish = next => { value = next; snapshot = { ...snapshot, value, revision: snapshot.revision + 1 }; listeners.forEach(fn => fn()) }
   const api = { request: async path => {
     calls.push(path)
-    if (path === '/configuration') return { namespace: 'fixture', baseUrl: 'https://old.test', apiKeyEnv: 'OLD_KEY', legacyKeyFile: false, ...options.info }
+    if (path === '/configuration') return { namespace: 'fixture', baseUrl: 'https://old.test', apiKeyEnv: 'OLD_KEY', legacyKeyFile: false, auxiliaryAvailable: true, ...options.info }
     if (path === '/status') return { configured: true, base_url: value.baseUrl }
     if (path === '/connection-check') {
       verified.push([value.baseUrl, credentials.get(value.apiKeyEnv)])
@@ -59,9 +55,10 @@ async function fixture(t, options = {}) {
     }
     throw new Error('Unexpected request')
   } }
-  const host = { models: async () => state.catalogLoader ? state.catalogLoader() : state.catalog,
+  const host = {
     credential: async ref => state.credentialLoader ? state.credentialLoader(ref) : ({ configured: state.credentialConfigured ?? credentials.has(ref), writable: true }),
-    subscribe: fn => { updates.add(fn); return () => updates.delete(fn) } }
+    subscribe: fn => { updates.add(fn); return () => updates.delete(fn) },
+  }
   const memory = createSettingsMemory(), generation = {}, cache = memory.forConnection(generation, () => true)
   const props = { api, host, forms: { get: () => form }, current: () => true, memory: cache,
     storeCredential: async (ref, token) => {
@@ -79,25 +76,12 @@ async function fixture(t, options = {}) {
   const input = field => container.querySelector(`[data-field="${field}"]`)
   const type = async (field, next) => {
     const element = input(field); assert(element, field)
-    if (field === 'summaryModel') {
-      await act(async () => element.click())
-      const choice = [...container.querySelectorAll('[data-model-choice]')].find(e => e.dataset.modelChoice === next)?.closest('button')
-      assert(choice, 'Available model choice')
-      await act(async () => choice.click())
-      return
-    }
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(element, next)
       element.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
     })
   }
-  const choices = async () => {
-    await act(async () => input('summaryModel').click())
-    const values = [...container.querySelectorAll('[data-model-choice]')].map(e => e.dataset.modelChoice)
-    await act(async () => input('summaryModel').click())
-    return values
-  }
-  return { credentials, verified, calls, mutations, state, props, memory, cache, click, input, type, buttons, mount, unmount, choices,
+  return { credentials, verified, calls, mutations, state, props, memory, cache, click, input, type, buttons, mount, unmount,
     node: () => container, value: () => value,
     publish: async next => act(async () => publish({ ...value, ...next })),
     refresh: async () => act(async () => updates.forEach(fn => fn())),
@@ -118,14 +102,11 @@ test('bundle settings use the full detail column without a second page header or
   assert.ok(!section.querySelector('header'))
   assert.equal(section.querySelectorAll('h2').length, 0)
   assert.equal(window.getComputedStyle(section.querySelector('.mf-settings-body')).gap, '24px')
-  for (const [locale, token, model, refresh] of [['en', 'API token', 'Summary model', 'Refresh models'], ['zh', 'API 令牌', '摘要模型', '刷新模型']]) {
+  for (const [locale, token, address, save] of [['en', 'API token', 'Server address', 'Save and test'], ['zh', 'API 令牌', '服务器地址', '保存并测试']]) {
     await f.render({ locale })
     assert.equal(f.input('token').labels[0].textContent, token)
-    assert.equal(f.input('summaryModel').labels[0].textContent, model)
-    assert.equal(f.buttons(refresh).length, 1)
-    const action = window.getComputedStyle(f.buttons(refresh)[0])
-    assert.ok(parseFloat(action.paddingInline) > 0, 'leave space around the refresh label')
-    assert.equal(action.marginInlineEnd, `-${action.paddingInline}`, 'align the label with the picker edge')
+    assert.equal(f.input('baseUrl').labels[0].textContent, address)
+    assert.equal(f.buttons(save).length, 1)
   }
   assert.notEqual(window.getComputedStyle(section.querySelector('.mf-settings-body')).overflowY, 'auto')
   await f.render({ api: { request: async () => { throw new Error('Unavailable') } } })
@@ -133,41 +114,43 @@ test('bundle settings use the full detail column without a second page header or
   assert.ok(f.node().querySelector('[role=alert] button'))
 })
 
-test('connection fields and summary picker share the standard DSH settings surface', async t => {
+test('connection fields share the standard DSH settings surface', async t => {
   const style = document.createElement('style')
   style.textContent = await readFile(new URL('../src/client/styles.css', import.meta.url), 'utf8')
   document.head.append(style)
   t.after(() => style.remove())
   const f = await fixture(t)
   f.node().querySelector('details').open = true
-  for (const name of ['baseUrl', 'token', 'apiKeyEnv', 'summaryModel']) {
-    const field = f.input(name)
-    const surface = name === 'summaryModel' ? field : field.closest('.mf-settings-input')
+  for (const name of ['baseUrl', 'token', 'apiKeyEnv']) {
+    const surface = f.input(name).closest('.mf-settings-input')
     assert.equal(window.getComputedStyle(surface).background, 'var(--dsw-alias-bg-layer-1)', name)
   }
 })
 
 test('read-only bundle settings show the saved configuration but cannot edit it or the token', async t => {
-  const f = await fixture(t, { writable: false })
+  const f = await fixture(t, { writable: false, value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
   assert.match(f.node().textContent, /read-only/)
   assert.equal(f.input('baseUrl').value, 'https://saved.test')
   assert.equal(f.input('apiKeyEnv').value, 'FIXTURE_KEY')
   assert.equal(f.input('token').value, '')
-  for (const name of ['baseUrl', 'apiKeyEnv', 'token', 'summaryModel']) assert.equal(f.input(name).disabled, true)
+  for (const name of ['baseUrl', 'apiKeyEnv', 'token']) assert.equal(f.input(name).disabled, true)
+  assert.equal(f.buttons('Use Article summary settings')[0].disabled, true)
   await f.click('Save and test')
   assert.deepEqual(f.mutations, [])
   assert.ok(!f.calls.some(Array.isArray))
 })
 
-test('native snapshot supplies both values and revision; picking a model never overwrites stale configuration fields', async t => {
-  const f = await fixture(t)
+test('native snapshot supplies both values and revision; adopting native task never overwrites stale configuration fields', async t => {
+  const pinned = { provider: 'custom', model: 'chosen' }
+  const f = await fixture(t, { value: { summaryMode: 'model', summaryModel: pinned } })
   assert.equal(f.input('baseUrl').value, 'https://saved.test')
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.click('Use Article summary settings')
   await f.click('Save and test')
   assert.equal(f.mutations[0].revision, 2)
-  assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['summaryMode', 'summaryModel'])
+  assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['summaryMode'])
   assert.equal(f.value().baseUrl, 'https://saved.test')
-  assert.deepEqual(f.value().summaryModel, { provider: 'custom', model: 'chosen' })
+  assert.equal(f.value().summaryMode, 'default')
+  assert.deepEqual(f.value().summaryModel, pinned)
   assert.match(f.node().textContent, /Connection verifiedhttps:\/\/saved.test/)
 })
 
@@ -201,8 +184,8 @@ test('one action checks unchanged settings, then saves edits before verifying ex
 })
 
 test('external updates expose conflicts before saving; rebase merges untouched fields and never reuses a token on a changed connection', async t => {
-  const f = await fixture(t)
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  const f = await fixture(t, { value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
+  await f.click('Use Article summary settings')
   await f.type('token', 'old-account-key')
   await f.publish({ baseUrl: 'https://another.test', apiKeyEnv: 'ANOTHER_KEY' })
   assert(f.buttons('Save and test')[0].disabled)
@@ -211,20 +194,21 @@ test('external updates expose conflicts before saving; rebase merges untouched f
   assert.equal(f.mutations.length, 0)
   await f.click('Keep my edits')
   assert.equal(f.input('baseUrl').value, 'https://another.test')
-  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
+  assert.match(f.node().textContent, /After saving, summaries will use the Article summary settings/)
   assert.equal(f.input('token').value, '')
   assert.match(f.node().textContent, /Enter the new token again/)
   await f.click('Save and test')
   assert(!f.calls.some(call => Array.isArray(call)))
   assert.equal(f.value().apiKeyEnv, 'ANOTHER_KEY')
+  assert.equal(f.value().summaryMode, 'default')
 })
 
 test('same-revision refusal is not mislabeled as a conflict; draft remains editable', async t => {
-  const f = await fixture(t, { accepted: false })
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
+  const f = await fixture(t, { accepted: false, value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
+  await f.click('Use Article summary settings'); await f.click('Save and test')
   assert.match(f.node().textContent, /DSH did not accept/)
   assert.doesNotMatch(f.node().textContent, /Settings changed elsewhere/)
-  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
+  assert.match(f.node().textContent, /After saving, summaries will use the Article summary settings/)
 })
 
 test('connection feedback reserves two lines before the first check and throughout a retry', async t => {
@@ -255,7 +239,7 @@ test('connection feedback reserves two lines before the first check and througho
 
 test('save and test shows one current result, not interim recovery warnings or stacked receipts', async t => {
   const save = Promise.withResolvers(), check = Promise.withResolvers()
-  const f = await fixture(t, { value: { baseUrl: '' }, info: { baseUrl: '', nativeSummary: true, auxiliaryAvailable: true },
+  const f = await fixture(t, { value: { baseUrl: '' }, info: { baseUrl: '', auxiliaryAvailable: true },
     onMutate: () => save.promise, onCheck: () => check.promise })
   const result = () => f.node().querySelector('.mf-settings-result')
   await f.type('baseUrl', 'https://first.test')
@@ -272,11 +256,11 @@ test('save and test shows one current result, not interim recovery warnings or s
 })
 
 test('credential failure and connection failure distinguish already-saved settings from pending token', async t => {
-  const f = await fixture(t, { keyFailure: true })
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  const f = await fixture(t, { keyFailure: true, value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
+  await f.click('Use Article summary settings')
   await f.type('token', 'synthetic-key')
   await f.click('Save and test')
-  assert.equal(f.value().summaryMode, 'model')
+  assert.equal(f.value().summaryMode, 'default')
   assert.equal(f.input('token').value, 'synthetic-key')
   assert.match(f.node().textContent, /Settings saved.*Token was not saved/)
   assert(!f.calls.includes('/connection-check'))
@@ -324,21 +308,12 @@ test('late successful credential settlement clears the cached token but cannot s
   assert.equal(f.input('token').value, '')
 })
 
-async function pressModelKey(key, shiftKey = false) {
-  const event = new dom.window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
-  await act(async () => document.activeElement.dispatchEvent(event))
-  return event.defaultPrevented
-}
-
-test('native tasks replace the reader picker without a second catalog request', async t => {
-  let loads = 0
+test('native tasks replace the reader picker without a client catalog', async t => {
   for (const auxiliaryAvailable of [true, false]) {
-    const f = await fixture(t, { info: { nativeSummary: true, auxiliaryAvailable },
-      catalogLoader() { loads++; return catalog() } })
+    const f = await fixture(t, { info: { auxiliaryAvailable } })
     await f.refresh()
     assert.equal(Boolean(f.input('summaryModel')), false)
     assert.equal(f.buttons('Refresh models').length, 0)
-    assert.equal(loads, 0)
     assert.equal(f.node().textContent.includes('Article summary settings are unavailable'), !auxiliaryAvailable)
     assert.equal(f.node().textContent.includes('DSH default model'), auxiliaryAvailable)
     await f.render({ locale: 'zh' })
@@ -354,7 +329,7 @@ test('native tasks replace the reader picker without a second catalog request', 
 test('adopting the native task is explicit and does not erase legacy choices or edit the task', async t => {
   const pinned = { provider: 'custom', model: 'chosen' }
   for (const [summaryMode, label] of [['model', 'chosen · custom'], ['auxiliary', 'Use auxiliary model'], ['deepseek-api', 'Legacy DeepSeek API']]) {
-    const f = await fixture(t, { info: { nativeSummary: true, auxiliaryAvailable: true },
+    const f = await fixture(t, { info: { auxiliaryAvailable: true },
       value: { summaryMode, summaryModel: pinned } })
     assert.equal(Boolean(f.input('summaryModel')), false)
     assert.ok(f.node().textContent.includes(label))
@@ -376,154 +351,26 @@ test('adopting the native task is explicit and does not erase legacy choices or 
   }
 })
 
-test('hosts without explicit auxiliary support hide the choice without migrating a saved selection', async t => {
+test('unavailable auxiliary service disables adoption without migrating a saved selection', async t => {
   for (const auxiliaryAvailable of [undefined, false, 'true']) {
     const f = await fixture(t, { info: { auxiliaryAvailable }, value: { summaryMode: 'auxiliary' } })
-    assert.ok(!(await f.choices()).includes('auxiliary'))
-    assert.equal(f.input('summaryModel').textContent, 'Use auxiliary model (Unavailable)')
+    assert.match(f.node().textContent, /Use auxiliary model \(Unavailable\)/)
+    assert.equal(f.buttons('Use Article summary settings')[0].disabled, true)
     await f.render({ locale: 'zh' })
-    assert.equal(f.input('summaryModel').textContent, '使用辅助模型（不可用）')
+    assert.match(f.node().textContent, /使用辅助模型（不可用）/)
+    assert.equal(f.buttons('改用「文章摘要」设置')[0].disabled, true)
     await f.type('baseUrl', 'https://saved.test/')
     await f.click('保存并测试')
     assert.equal(f.value().summaryMode, 'auxiliary')
     assert.deepEqual(f.mutations[0].ops.map(op => op.path[0]), ['baseUrl'])
-    await f.type('summaryModel', 'default')
-    await f.click('保存并测试')
-    assert.equal(f.value().summaryMode, 'default')
     await f.unmount()
   }
 })
 
-test('reopening focuses the selected model; Tab leaves without accepting another row', async t => {
-  const f = await fixture(t)
-  const trigger = f.input('summaryModel')
-  const chosen = modelKey({ provider: 'custom', model: 'chosen' })
-  await f.type('summaryModel', chosen)
-  for (const reverse of [false, true]) {
-    await act(async () => trigger.click())
-    assert.equal(document.activeElement.textContent, 'Chosen model')
-    assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
-    assert.equal(document.activeElement.getAttribute('role'), 'menuitemradio')
-    assert.equal(f.node().querySelector('[role=group]').getAttribute('aria-label'), 'Summary model')
-    assert.match(trigger.getAttribute('aria-label'), /Summary model.*Chosen model.*My provider/)
-    assert.equal(await pressModelKey('ArrowUp'), true)
-    assert.equal(document.activeElement.textContent, 'DeepSeek Flash')
-    assert.equal(document.activeElement.getAttribute('aria-checked'), 'false')
-    assert.equal(await pressModelKey('Tab', reverse), false, 'Allow native Tab traversal from the trigger')
-    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
-    assert.ok(document.activeElement === trigger)
-    assert.equal(trigger.value, chosen)
-  }
-  const draft = f.cache.get('fixture')
-  await f.type('summaryModel', chosen)
-  assert.ok(f.cache.get('fixture') === draft, 'Confirming the checked row must not rewrite the draft')
-  assert.equal(f.mutations.length, 0)
-})
-
-test('mouse presses on provider labels and unavailable models keep keyboard navigation in the menu', async t => {
-  const f = await fixture(t, { value: { summaryMode: 'model', summaryModel: { provider: 'offline', model: 'missing' } } })
-  await f.type('baseUrl', 'https://draft.test')
-  const draft = f.cache.get('fixture')
-  const trigger = f.input('summaryModel')
-  await act(async () => trigger.click())
-  await pressModelKey('ArrowDown')
-  const focused = document.activeElement
-  const provider = f.node().querySelector('[data-model-provider="custom"]')
-  const missing = f.node().querySelector('[role=menuitemradio]:disabled')
-  function prevented(target, pointerType, button = 0) {
-    // JSDOM has no native pointer focus transfer. Check cancellation before the browser would blur the row.
-    const event = new dom.window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button })
-    Object.defineProperty(event, 'pointerType', { value: pointerType })
-    target.dispatchEvent(event)
-    return event.defaultPrevented
-  }
-  const inert = [provider, missing, missing.querySelector('[data-model-choice]')]
-  assert.deepEqual(inert.map(row => prevented(row, 'mouse')), [true, true, true])
-  for (const row of inert) {
-    assert.equal(prevented(row, 'touch'), false)
-    assert.equal(prevented(row, 'mouse', 1), false)
-  }
-  assert.equal(prevented(focused, 'mouse'), false)
-  assert.equal(prevented(f.node().querySelector('[role=group]'), 'mouse'), false)
-  assert.ok(document.activeElement === focused)
-  await pressModelKey('End')
-  assert.equal(document.activeElement.textContent, 'Chosen model')
-  await pressModelKey('Tab')
-  assert.ok(document.activeElement === trigger)
-  assert.ok(f.cache.get('fixture') === draft)
-  assert.equal(f.mutations.length, 0)
-})
-
-test('large catalogs mount a bounded window and keep the last model reachable and distinct', async t => {
-  const groups = ['East', 'West'].map(name => ({ id: name, name,
-    models: Array.from({ length: 1500 }, (_, i) => ({ id: String(i), name: `Model ${i}` })) }))
-  const f = await fixture(t, { catalog: { groups } })
-  const trigger = f.input('summaryModel')
-  await act(async () => trigger.click())
-  const rows = () => f.node().querySelectorAll('[role=menuitemradio]')
-  assert.ok(rows().length < 50, `${rows().length} mounted model buttons`)
-  await pressModelKey('End')
-  assert.equal(document.activeElement.getAttribute('aria-label'), 'Model 1499 · West')
-  assert.equal(document.activeElement.getAttribute('aria-posinset'), '3001')
-  await pressModelKey('ArrowDown')
-  assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
-  await pressModelKey('ArrowUp')
-  await act(async () => document.activeElement.click())
-  assert.equal(trigger.value, modelKey({ provider: 'West', model: '1499' }))
-  await act(async () => trigger.click())
-  assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
-  assert.equal(document.activeElement.getAttribute('aria-label'), 'Model 1499 · West')
-  const viewport = f.node().querySelector('[role=group]')
-  viewport.scrollTop = 0
-  await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')))
-  await pressModelKey('End')
-  assert.ok(viewport.scrollTop > 0, 'End reveals the focused row again after scrolling away')
-  await pressModelKey('Home')
-  assert.equal(document.activeElement.getAttribute('aria-posinset'), '1')
-  assert.ok(rows().length < 50)
-  assert.equal(f.mutations.length, 0)
-})
-
-test('identical model names stay distinguishable even within a provider', async t => {
-  const groups = [{ id: 'local', name: 'Local', models: [{ id: 'one', name: 'Demo' }, { id: 'two', name: 'Demo' }] },
-    { id: 'empty', name: 'Empty', models: [] }]
-  const f = await fixture(t, { catalog: { groups } })
-  const trigger = f.input('summaryModel')
-  await act(async () => trigger.click())
-  const rows = [...f.node().querySelectorAll('[role=menuitemradio]')]
-  assert.deepEqual(rows.slice(1).map(row => row.getAttribute('aria-label')), ['Demo (one) · Local', 'Demo (two) · Local'])
-  assert.equal(rows[0].getAttribute('aria-setsize'), '3')
-  await pressModelKey('End')
-  await act(async () => document.activeElement.click())
-  assert.equal(trigger.textContent, 'Demo (two)')
-  assert.equal(trigger.getAttribute('aria-label'), 'Summary model: Demo (two) · Local')
-})
-
-test('model refresh updates friendly default names and reports missing models without changing a draft selection', async t => {
-  const f = await fixture(t)
-  assert.match(f.node().textContent, /Current default: DeepSeek Flash · DeepSeek account/)
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
-  f.state.catalog = { default: { provider: 'account', model: 'flash' }, groups: [], failures: [{ name: 'My provider', message: 'private raw error' }] }
-  await f.refresh()
-  assert.equal(f.input('summaryModel').value, modelKey({ provider: 'custom', model: 'chosen' }))
-  assert.match(f.node().textContent, /Unavailable/)
-  assert.doesNotMatch(f.node().textContent, /private raw error/)
-  await act(async () => f.input('summaryModel').click())
-  const missing = f.node().querySelector('[role=menuitemradio][aria-checked=true]')
-  assert.ok(missing.disabled)
-  assert.match(missing.textContent, /Unavailable/)
-  await pressModelKey('End')
-  assert.equal(document.activeElement.textContent, 'Follow DSH default model')
-  await pressModelKey('Tab')
-  await f.click('Save and test')
-  assert.equal(f.mutations.length, 0)
-  assert.equal(f.input('summaryModel').getAttribute('aria-invalid'), 'true')
-})
-
 test('summary-only edits work before Miniflux setup; validation focuses and explains each invalid connection field', async t => {
-  const f = await fixture(t, { value: { baseUrl: '' } })
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
-  assert.equal(f.value().summaryMode, 'model')
+  const f = await fixture(t, { value: { baseUrl: '', summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
+  await f.click('Use Article summary settings'); await f.click('Save and test')
+  assert.equal(f.value().summaryMode, 'default')
   await f.type('baseUrl', 'http://remote.test/path')
   await f.click('Save and test')
   assert.equal(f.input('baseUrl').getAttribute('aria-invalid'), 'true')
@@ -534,54 +381,30 @@ test('summary-only edits work before Miniflux setup; validation focuses and expl
   assert.equal(document.activeElement, f.input('apiKeyEnv'))
 })
 
-test('a late model catalog cannot replace a newer refresh', async t => {
-  let finish
-  const f = await fixture(t, { catalogLoader: () => new Promise(resolve => { finish = resolve }) })
-  f.state.catalogLoader = null
-  await f.refresh()
-  assert.match(f.node().textContent, /DeepSeek Flash · DeepSeek account/)
-  await act(async () => finish({ groups: [], failures: [], default: { provider: 'stale', model: 'stale' } }))
-  assert.match(f.node().textContent, /DeepSeek Flash · DeepSeek account/)
-  assert.doesNotMatch(f.node().textContent, /stale · stale/)
-})
-
-test('background refresh preserves an empty token input and focus, plus the previously loaded model choices', async t => {
+test('background refresh preserves an empty token input and focus', async t => {
   const f = await fixture(t, { credentialConfigured: false })
   const input = f.input('token')
   input.focus()
   const pending = []
   f.state.credentialLoader = () => new Promise(resolve => pending.push(() => resolve({ configured: false, writable: true })))
-  f.state.catalogLoader = () => new Promise(resolve => pending.push(() => resolve(catalog())))
   await f.refresh()
   assert.equal(f.input('token'), input)
   assert.equal(document.activeElement, input)
-  assert.equal((await f.choices()).length, 3)
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
-  await f.click('Save and test')
-  assert.equal(f.value().summaryMode, 'model', 'An in-flight refresh cannot invalidate a known selection')
   await act(async () => pending.forEach(resolve => resolve()))
-  f.state.catalogLoader = async () => { throw new Error('offline') }
-  await f.refresh()
-  assert.equal((await f.choices()).length, 3)
-  assert.match(f.node().textContent, /Showing the last loaded list/)
 })
 
-test('legacy mode is absent from choices; existing legacy configuration and credential references are preserved until changed', async t => {
+test('existing legacy deepseek-api configuration and credential references are preserved until explicitly adopted', async t => {
   const f = await fixture(t)
-  assert(!(await f.choices()).includes('deepseek-api'))
   assert(f.input('apiKeyEnv'), 'Credential reference remains available')
   await f.publish({ summaryMode: 'deepseek-api' })
-  assert.equal(f.input('summaryModel').value, 'deepseek-api')
-  assert.match(f.input('summaryModel').textContent, /Legacy DeepSeek API/)
-  assert(!(await f.choices()).includes('deepseek-api'))
+  assert.match(f.node().textContent, /Legacy DeepSeek API/)
   await f.type('baseUrl', 'https://saved.test/')
   await f.click('Save and test')
   assert.equal(f.value().summaryMode, 'deepseek-api', 'Connection edits do not silently migrate the summary model')
   assert.equal(f.value().apiKeyEnv, 'FIXTURE_KEY')
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  await f.click('Use Article summary settings')
   await f.click('Save and test')
-  assert.equal(f.value().summaryMode, 'model')
-  assert(!(await f.choices()).includes('deepseek-api'))
+  assert.equal(f.value().summaryMode, 'default')
 })
 
 for (const keyFailure of [false, true]) test(`closing during config persistence still settles the authorized token write; failure=${keyFailure}`, async t => {
@@ -604,8 +427,9 @@ for (const keyFailure of [false, true]) test(`closing during config persistence 
 
 test('a slow connection test does not lock a reopened editor or erase its new draft', async t => {
   let finish
-  const f = await fixture(t, { onCheck: () => new Promise(resolve => { finish = resolve }) })
-  await f.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' })); await f.click('Save and test')
+  const f = await fixture(t, { onCheck: () => new Promise(resolve => { finish = resolve }),
+    value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
+  await f.click('Use Article summary settings'); await f.click('Save and test')
   assert.equal(typeof finish, 'function')
   await f.unmount(); await f.mount()
   assert(f.input('baseUrl'), 'All writes are complete, so the form should be available')
@@ -615,7 +439,7 @@ test('a slow connection test does not lock a reopened editor or erase its new dr
   assert.equal(f.cache.get('fixture').draft.baseUrl, 'https://new-draft.test')
 })
 
-test('bundle drafts are isolated by host generation and namespace; the native catalog adapter uses no session creation', async () => {
+test('bundle drafts are isolated by host generation and namespace; settings host checks credentials and subscribes only to settings/credential events', async () => {
   const memory = createSettingsMemory(), a = {}, b = {}
   const first = memory.forConnection(a, () => true)
   first.set('fixture', { token: 'memory-only' })
@@ -626,29 +450,17 @@ test('bundle drafts are isolated by host generation and namespace; the native ca
   assert.equal(memory.dirty(), false)
   let connected = true
   const events = [], releases = []
-  const host = createSettingsHost({ get: () => undefined, remote: { session: { modelCatalog: async () => ({ ok: true, value: catalog() }) },
+  const host = createSettingsHost({ remote: {
     credentials: { describe: async () => ({ ok: true, value: { FIXTURE_KEY: { configured: true, writable: false, value: 'must-not-leak' } } }) },
     $on: (event, fn) => { events.push([event, fn]); return () => releases.push(event) },
   } }, () => connected)
-  assert.equal((await host.models()).groups.length, 2)
+  assert.equal('models' in host, false)
   assert.deepEqual(await host.credential('FIXTURE_KEY'), { configured: true, writable: false })
   const release = host.subscribe(() => {})
-  assert.equal(events.length, 5); release(); assert.equal(releases.length, 5)
+  assert.deepEqual(events.map(([event]) => event), ['settings/document-updated', 'credentials/record-updated', 'credentials/reference-updated'])
+  release(); assert.equal(releases.length, 3)
   connected = false
-  await assert.rejects(host.models(), /Connection changed/)
-})
-
-test('settings read the DSH 0.3 catalog and never retry failures on the legacy API', async () => {
-  const value = catalog()
-  const models = { catalog: async () => ({ ok: true, value }) }
-  const remote = {}
-  const host = createSettingsHost({ remote, get: name => name === 'remote.models' ? models : undefined }, () => true)
-  assert.deepEqual(await host.models(), value)
-  let legacyReads = 0
-  remote.session = { modelCatalog: async () => { legacyReads++; return { ok: true, value } } }
-  models.catalog = async () => ({ ok: false })
-  await assert.rejects(host.models(), /Model catalog unavailable/)
-  assert.equal(legacyReads, 0)
+  await assert.rejects(host.credential('FIXTURE_KEY'), /Connection changed/)
 })
 
 for (const [origin, destination, ref] of [
@@ -788,8 +600,8 @@ test('first setup and legacy migration keep their intended credential sources', 
   assert.match(f.value().apiKeyEnv, /^MINIFLUX_API_KEY_[0-9a-f]{32}$/)
   assert.deepEqual(f.verified, [['https://first.test', 'synthetic-first']])
 
-  const legacy = await fixture(t, { value: { apiKeyEnv: undefined }, info: { legacyKeyFile: true } })
-  await legacy.type('summaryModel', modelKey({ provider: 'custom', model: 'chosen' }))
+  const legacy = await fixture(t, { value: { apiKeyEnv: undefined, summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } }, info: { legacyKeyFile: true } })
+  await legacy.click('Use Article summary settings')
   await legacy.click('Save and test')
   assert.equal(legacy.value().apiKeyEnv, undefined)
   legacy.state.keyFailure = true

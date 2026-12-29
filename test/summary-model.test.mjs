@@ -14,6 +14,13 @@ const success = [
   { type: 'block-end', index: 1, block: { type: 'text', text: '- 摘要。' } },
   { type: 'finish', reason: { kind: 'stop' } },
 ]
+function nativeResolver(controlsTransform = (controls, info) => {
+  const effort = info.reasoning?.efforts?.[0]?.id
+  return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
+}) {
+  const resolve = async primary => ({ route: await primary(), configure: controlsTransform })
+  return () => resolve
+}
 function host(chunks = success) {
   const calls = []
   let selection = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' }
@@ -22,6 +29,7 @@ function host(chunks = success) {
     return { config: controls, async *stream(options) { calls.push(options); for (const chunk of chunks) yield chunk } }
   } }
   const service = summaryService({}, { getLlm: () => llm, defaultModel: () => selection,
+    getAuxiliaryResolver: nativeResolver(),
     resolveCredential: () => { throw new Error('Must delegate authentication to DSH') },
     fetchImpl: () => { throw new Error('Must not use direct HTTP') },
   })
@@ -54,8 +62,7 @@ for (const mode of ['default', 'model']) {
     const selected = { provider: 'server-managed', model: 'fixture-model' }
     let calls = 0
     const llm = {
-      listProviders: () => [{ id: selected.provider }],
-      listModels: () => [{ id: selected.model }],
+      isModelInCatalog: async (provider, model) => provider === selected.provider && model === selected.model,
       async prepareCall(config, signal, configure) {
         const { provider, model, ...controls } = config
         return { config: { provider, model, ...configure(controls, {}) }, async *stream(options) {
@@ -68,6 +75,7 @@ for (const mode of ['default', 'model']) {
     const config = mode === 'default' ? {} : { summaryMode: 'model', summaryModel: selected }
     const service = summaryService(config, {
       getLlm: () => llm,
+      ...(mode === 'default' && { getAuxiliaryResolver: nativeResolver() }),
       defaultModel: () => {
         assert.equal(mode, 'default')
         return selected
@@ -160,7 +168,6 @@ test('the reader uses the native task route and effort, with no primary fallback
   })
   t.after(() => service.dispose())
   const view = await service.configuration()
-  assert.equal(view.nativeSummary, true)
   assert.equal(view.auxiliaryAvailable, true)
   assert.equal(resolutions, 0)
   defaults = 0
@@ -299,8 +306,10 @@ test('a pinned host model is independent of the default and is revalidated befor
   let prepared = 0
   const prepare = f.llm.prepareCall
   f.llm.prepareCall = (...args) => { prepared++; return prepare(...args) }
-  f.llm.listProviders = () => [{ id: 'chosen-provider' }]
-  f.llm.listModels = async provider => { assert.equal(provider, 'chosen-provider'); return models }
+  f.llm.isModelInCatalog = async (provider, model) => {
+    assert.equal(provider, 'chosen-provider')
+    return models.some(entry => entry.id === model)
+  }
   const service = summaryService({ summaryMode: 'model', summaryModel: { provider: 'chosen-provider', model: 'chosen-model' } }, {
     getLlm: () => f.llm, defaultModel: () => { throw new Error('Pinned models must not read the default') },
     resolveCredential: () => { throw new Error('Authentication belongs to the host') },
@@ -317,15 +326,15 @@ test('a pinned host model is independent of the default and is revalidated befor
 
 test('cancelling a model availability check prevents dispatch, and provider-list errors are redacted', async () => {
   let finish
-  const llm = { listProviders: () => [{ id: 'fixture' }], listModels: () => new Promise(resolve => { finish = resolve }), prepareCall() { assert.fail('No model request allowed') } }
+  const llm = { isModelInCatalog: () => new Promise(resolve => { finish = resolve }), prepareCall() { assert.fail('No model request allowed') } }
   const service = summaryService({ summaryMode: 'model', summaryModel: { provider: 'fixture', model: 'fixture' } }, { getLlm: () => llm })
   const controller = new AbortController()
   const request = service.summary(body, { ...summaryScope, signal: controller.signal })
   await new Promise(resolve => setImmediate(resolve))
   controller.abort()
   await assert.rejects(request, { status: 504 })
-  finish([{ id: 'fixture' }])
-  llm.listModels = () => { throw new Error('private-provider-token') }
+  finish(true)
+  llm.isModelInCatalog = () => { throw new Error('private-provider-token') }
   await assert.rejects(service.summary(body, summaryScope), error => !error.message.includes('private-provider-token'))
 })
 

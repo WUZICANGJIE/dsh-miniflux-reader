@@ -8,7 +8,7 @@ const body = { entry_id: 4, input_version: 'fixture', prompt: 'Synthetic stored 
 function fixture(mode = 'default') {
   const config = { baseUrl: 'https://one.test', summaryMode: mode, summaryModel: { provider: 'fixture', model: 'fixture' } }
   const provider = { sends: 0, resolve: async () => ({ route: config.summaryModel, configure: c => c }) }
-  const llm = { listProviders: () => [{ id: 'fixture' }], listModels: async () => [{ id: 'fixture' }],
+  const llm = { isModelInCatalog: async () => true,
     async prepareCall() {
       await provider.prepare?.()
       return { config: {}, async *stream() {

@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M4 4a16 16 0 0 1 16 16M4 11a9 9 0 0 1 9 9' }), h('circle', { cx: 5, cy: 19, r: 1, fill: 'currentColor' }))
     }
     return {
-      inject: ['slots', 'locale', 'layout', 'connection', 'sessions', 'workspaces', 'conversation', 'uiWorkspace', 'configForms', 'remote', 'remote.credentials', 'remote.session'],
+      inject: ['slots', 'locale', 'layout', 'connection', 'sessions', 'workspaces', 'conversation', 'uiWorkspace', 'configForms', 'remote', 'remote.credentials'],
       apply(ctx) {
         let disposed = false
         const settingsMemory = createSettingsMemory()

@@ -5312,10 +5312,8 @@
       preparedRef: "Token prepared. Activation was not confirmed. Check the saved settings. Credential reference:",
       destinationUnconfirmed: "Could not confirm the new token. This save stopped before updating the connection settings. Check credential reference",
       legacy: "Using a legacy key file. Enter a token to migrate to DSH credentials.",
-      summary: "Article summaries",
       summaryMode: "Summary model",
       summaryModel: "Summary model",
-      follow: "Follow DSH default model",
       legacySummary: "Summaries still use the previous setting:",
       adoptTask: "Use Article summary settings",
       adoptionPending: "After saving, summaries will use the Article summary settings. Check the provider before saving.",
@@ -5324,16 +5322,6 @@
       auxiliary: "Use auxiliary model",
       auxiliaryUnavailable: "Use auxiliary model (Unavailable)",
       api: "Legacy DeepSeek API",
-      current: "Current default",
-      selectedModel: "Selected model",
-      modelLoading: "Loading models\u2026",
-      modelError: "Could not load models.",
-      modelEmpty: "Add a model in DSH Settings \u2192 Models.",
-      modelRefreshError: "Could not refresh models. Showing the last loaded list.",
-      modelUnavailable: "Unavailable \u2014 choose another model or check DSH Settings \u2192 Models.",
-      modelFailures: "Some providers could not be loaded:",
-      modelRefresh: "Refresh models",
-      unavailable: "Unavailable",
       noDefault: "No default model selected",
       save: "Save and test",
       saving: "Saving\u2026",
@@ -5347,7 +5335,6 @@
       invalidUrl: "Enter an HTTPS address without a path. HTTP is allowed only on localhost.",
       invalidRef: "Use letters, numbers and underscores; start with a letter or underscore.",
       invalidKey: "Enter one API token without spaces or an environment-variable assignment.",
-      invalidModel: "Choose an available model, or refresh the model list.",
       conflict: "Settings changed elsewhere. Your draft is kept; review the changes before saving.",
       reload: "Load latest settings",
       rebase: "Keep my edits",
@@ -5391,10 +5378,8 @@
       preparedRef: "\u4EE4\u724C\u5DF2\u5199\u5165\uFF0C\u5C1A\u672A\u786E\u8BA4\u542F\u7528\u3002\u8BF7\u6838\u5BF9\u5DF2\u4FDD\u5B58\u7684\u8BBE\u7F6E\u3002\u51ED\u636E\u540D\u79F0\uFF1A",
       destinationUnconfirmed: "\u65E0\u6CD5\u786E\u8BA4\u65B0\u4EE4\u724C\u5DF2\u5199\u5165\uFF0C\u672C\u6B21\u4FDD\u5B58\u672A\u63D0\u4EA4\u8FDE\u63A5\u8BBE\u7F6E\u3002\u8BF7\u6838\u5BF9\u51ED\u636E\u540D\u79F0\uFF1A",
       legacy: "\u5F53\u524D\u4F7F\u7528\u65E7\u7248\u5BC6\u94A5\u6587\u4EF6\uFF0C\u586B\u5199\u4EE4\u724C\u540E\u8FC1\u79FB\u81F3 DSH \u51ED\u636E\u670D\u52A1\u3002",
-      summary: "\u6587\u7AE0\u6458\u8981",
       summaryMode: "\u6458\u8981\u6A21\u578B",
       summaryModel: "\u6458\u8981\u6A21\u578B",
-      follow: "\u8DDF\u968F DSH \u9ED8\u8BA4\u6A21\u578B",
       legacySummary: "\u6458\u8981\u4ECD\u6CBF\u7528\u539F\u8BBE\u7F6E\uFF1A",
       adoptTask: "\u6539\u7528\u300C\u6587\u7AE0\u6458\u8981\u300D\u8BBE\u7F6E",
       adoptionPending: "\u4FDD\u5B58\u540E\u5C06\u6309\u300C\u6587\u7AE0\u6458\u8981\u300D\u8BBE\u7F6E\u751F\u6210\u6458\u8981\uFF0C\u8BF7\u5148\u786E\u8BA4\u6A21\u578B\u4F9B\u5E94\u5546\u3002",
@@ -5403,16 +5388,6 @@
       auxiliary: "\u4F7F\u7528\u8F85\u52A9\u6A21\u578B",
       auxiliaryUnavailable: "\u4F7F\u7528\u8F85\u52A9\u6A21\u578B\uFF08\u4E0D\u53EF\u7528\uFF09",
       api: "\u65E7\u7248 DeepSeek API",
-      current: "\u5F53\u524D\u9ED8\u8BA4\u6A21\u578B",
-      selectedModel: "\u6240\u9009\u6A21\u578B",
-      modelLoading: "\u6B63\u5728\u8BFB\u53D6\u6A21\u578B\u2026",
-      modelError: "\u65E0\u6CD5\u8BFB\u53D6\u6A21\u578B\u5217\u8868\u3002",
-      modelEmpty: "\u8BF7\u5728 DSH \u8BBE\u7F6E \u2192 \u6A21\u578B\u4E2D\u6DFB\u52A0\u6A21\u578B\u3002",
-      modelRefreshError: "\u65E0\u6CD5\u5237\u65B0\u6A21\u578B\u5217\u8868\uFF0C\u6B63\u5728\u663E\u793A\u4E0A\u6B21\u8BFB\u53D6\u7684\u7ED3\u679C\u3002",
-      modelUnavailable: "\u6A21\u578B\u4E0D\u53EF\u7528\uFF0C\u8BF7\u66F4\u6362\u6A21\u578B\u6216\u68C0\u67E5 DSH \u8BBE\u7F6E \u2192 \u6A21\u578B\u3002",
-      modelFailures: "\u4EE5\u4E0B\u4F9B\u5E94\u5546\u6682\u65F6\u65E0\u6CD5\u52A0\u8F7D\uFF1A",
-      modelRefresh: "\u5237\u65B0\u6A21\u578B",
-      unavailable: "\u4E0D\u53EF\u7528",
       noDefault: "\u5C1A\u672A\u9009\u62E9\u9ED8\u8BA4\u6A21\u578B",
       save: "\u4FDD\u5B58\u5E76\u6D4B\u8BD5",
       saving: "\u6B63\u5728\u4FDD\u5B58\u2026",
@@ -5426,7 +5401,6 @@
       invalidUrl: "\u8BF7\u586B\u5199\u4E0D\u5E26\u8DEF\u5F84\u7684 HTTPS \u5730\u5740\uFF1B\u4EC5\u672C\u673A\u5730\u5740\u652F\u6301 HTTP\u3002",
       invalidRef: "\u8BF7\u4F7F\u7528\u5B57\u6BCD\u3001\u6570\u5B57\u548C\u4E0B\u5212\u7EBF\uFF0C\u5E76\u4EE5\u5B57\u6BCD\u6216\u4E0B\u5212\u7EBF\u5F00\u5934\u3002",
       invalidKey: "\u8BF7\u586B\u5199\u5355\u4E2A API \u4EE4\u724C\uFF0C\u4E0D\u8981\u5305\u542B\u7A7A\u683C\u6216\u73AF\u5883\u53D8\u91CF\u8D4B\u503C\u8BED\u53E5\u3002",
-      invalidModel: "\u8BF7\u9009\u62E9\u53EF\u7528\u6A21\u578B\uFF0C\u6216\u5148\u5237\u65B0\u6A21\u578B\u5217\u8868\u3002",
       conflict: "\u5176\u4ED6\u7A97\u53E3\u5DF2\u66F4\u6539\u8BBE\u7F6E\u3002\u8349\u7A3F\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u6838\u5BF9\u5DEE\u5F02\u540E\u518D\u4FDD\u5B58\u3002",
       reload: "\u8F7D\u5165\u6700\u65B0\u8BBE\u7F6E",
       rebase: "\u4FDD\u7559\u6211\u7684\u4FEE\u6539",
@@ -5465,7 +5439,6 @@
   var fields = ["baseUrl", "apiKeyEnv", "summaryMode", "summaryModel"];
   var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   var changed = (a, b) => fields.filter((field) => !same(a[field], b[field]));
-  var modelKey = (model) => JSON.stringify([model.provider, model.model]);
   function settingsValue(value = {}) {
     return {
       baseUrl: value.baseUrl || "",
@@ -5494,139 +5467,6 @@
   function createSettingsPage(React, P) {
     const h = React.createElement;
     const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } = React;
-    function ModelRows({ items, size, value, field, close, onChange }) {
-      const [cursor, setCursor] = useState(value);
-      const focused = useRef(null);
-      const viewport = useRef(null);
-      const [first, setFirst] = useState(0);
-      const active = React.useMemo(() => Math.max(0, items.findIndex((item) => item.id === cursor && !item.disabled)), [items, cursor]);
-      const checkedIndex = React.useMemo(() => items.findIndex((item) => item.id === value), [items, value]);
-      const rowHeight = 34;
-      function reveal() {
-        const list = viewport.current;
-        const top = active * rowHeight;
-        if (top < list.scrollTop) list.scrollTop = top;
-        else if (top + rowHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + rowHeight - list.clientHeight;
-        setFirst(Math.floor(list.scrollTop / rowHeight));
-        focused.current?.focus({ preventScroll: true });
-      }
-      useLayoutEffect(reveal, [active, items[active].id]);
-      function navigate(event) {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-        if (event.key === "Tab") {
-          event.stopPropagation();
-          close();
-          return;
-        }
-        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-        event.stopPropagation();
-        event.preventDefault();
-        const step = event.key === "ArrowUp" || event.key === "End" ? -1 : 1;
-        let next = event.key === "Home" ? -1 : event.key === "End" ? items.length : active;
-        do {
-          next = (next + step + items.length) % items.length;
-        } while (items[next].disabled);
-        if (next === active) reveal();
-        else setCursor(items[next].id);
-      }
-      function keepModelFocus(event) {
-        if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
-      }
-      const visible = /* @__PURE__ */ new Set([active]);
-      if (checkedIndex >= 0) visible.add(checkedIndex);
-      for (let i = Math.max(0, first - 6); i < Math.min(items.length, first + 18); i++) visible.add(i);
-      const rows = [...visible].sort((a, b) => a - b).map((index) => {
-        const item = items[index];
-        const style = { top: index * rowHeight, height: rowHeight };
-        const onPointerDown = item.disabled ? keepModelFocus : void 0;
-        if (item.provider) return h("div", { key: item.id, style, onPointerDown, "data-model-provider": item.provider, title: item.text }, item.text);
-        const checked = value === item.id;
-        return h(
-          P.Button,
-          {
-            key: item.id,
-            style,
-            onPointerDown,
-            type: "button",
-            variant: "ghost",
-            role: "menuitemradio",
-            "aria-checked": checked,
-            "aria-label": item.label,
-            title: item.label,
-            tabIndex: -1,
-            disabled: item.disabled,
-            "aria-posinset": item.position,
-            "aria-setsize": size,
-            ref: index === active ? focused : null,
-            onClick: () => {
-              if (!checked) onChange(item.id);
-              close();
-            }
-          },
-          h("span", { className: "mf-settings-model-value", "data-model-choice": item.id }, item.text),
-          checked && P.IconCheckOutlineRegular && h(P.IconCheckOutlineRegular, { size: 14, "aria-hidden": true })
-        );
-      });
-      return h(
-        "div",
-        {
-          ref: viewport,
-          role: "group",
-          "aria-label": field,
-          onKeyDown: navigate,
-          onScroll: (event) => setFirst(Math.floor(event.currentTarget.scrollTop / rowHeight))
-        },
-        h("div", { style: { position: "relative", height: items.length * rowHeight } }, rows)
-      );
-    }
-    function ModelPicker({ items, size, value, label, field, disabled, onChange, ...attrs }) {
-      const [open, setOpen] = useState(false);
-      const anchor = useRef(null);
-      const close = () => {
-        setOpen(false);
-        anchor.current?.focus({ preventScroll: true });
-      };
-      useEffect(() => {
-        if (disabled) setOpen(false);
-      }, [disabled]);
-      return h(
-        P.Menu,
-        {
-          open,
-          portal: true,
-          autoFocus: false,
-          minWidthFromAnchor: true,
-          className: "mf-settings-model-picker",
-          listClassName: "mf-settings-model-menu",
-          onClose: () => setOpen(false),
-          returnFocus: () => anchor.current,
-          anchor: h(
-            P.Button,
-            {
-              ...attrs,
-              ref: anchor,
-              type: "button",
-              variant: "outline",
-              className: "mf-settings-model-trigger",
-              value,
-              disabled,
-              "aria-haspopup": "menu",
-              "aria-expanded": open,
-              onClick: () => setOpen((previous) => !previous),
-              onKeyDown: (event) => {
-                if (!event.nativeEvent.isComposing && !open && ["ArrowDown", "ArrowUp"].includes(event.key)) {
-                  event.preventDefault();
-                  setOpen(true);
-                }
-              }
-            },
-            h("span", { className: "mf-settings-model-value", title: label }, label),
-            P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, "aria-hidden": true })
-          )
-        },
-        h(ModelRows, { items, size, value, field, close, onChange })
-      );
-    }
     function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
       const snapshot = useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot());
       const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
@@ -5647,7 +5487,6 @@
       const [confirm, setConfirm] = useState(false);
       const [result, setResult] = useState(() => editor.saveResult || null);
       const [refresh, setRefresh] = useState(0);
-      const [catalog, setCatalog] = useState({ status: "loading" });
       const [credential, setCredential] = useState({ status: "loading" });
       const active = () => alive.current && current();
       const update = (value) => {
@@ -5695,20 +5534,6 @@
           document.removeEventListener("visibilitychange", refreshVisible);
         };
       }, []);
-      const nativeSummary = info.nativeSummary === true;
-      useEffect(() => {
-        if (nativeSummary) return;
-        let latest = true;
-        setCatalog((previous) => ({ ...previous, status: previous.value ? "ready" : "loading", refreshing: true }));
-        host.models().then((value) => {
-          if (latest && current()) setCatalog({ status: "ready", value });
-        }, () => {
-          if (latest && current()) setCatalog((previous) => ({ ...previous, status: "error", refreshing: false }));
-        });
-        return () => {
-          latest = false;
-        };
-      }, [host, refresh, nativeSummary]);
       useEffect(() => {
         let latest = true;
         const ref = editor.draft.apiKeyEnv.trim();
@@ -5722,18 +5547,13 @@
           latest = false;
         };
       }, [host, editor.draft.apiKeyEnv, refresh]);
-      const groups = catalog.value?.groups || [];
-      const available = (selection) => groups.some((group) => group.id === selection?.provider && group.models.some((model) => model.id === selection.model));
-      const modelName = (selection) => {
-        if (!selection?.provider || !selection?.model) return L.noDefault;
-        const group = groups.find((group2) => group2.id === selection.provider);
-        return `${group?.models.find((model) => model.id === selection.model)?.name || selection.model} \xB7 ${group?.name || selection.provider}`;
-      };
+      const modelName = (selection) => selection?.provider && selection?.model ? `${selection.model} \xB7 ${selection.provider}` : L.noDefault;
+      const auxiliaryAvailable = info.auxiliaryAvailable === true;
       const modeLabel = {
-        default: nativeSummary ? L.adoptTask : L.follow,
+        default: L.adoptTask,
         model: L.summaryModel,
         "deepseek-api": L.api,
-        auxiliary: info.auxiliaryAvailable === true ? L.auxiliary : L.auxiliaryUnavailable
+        auxiliary: auxiliaryAvailable ? L.auxiliary : L.auxiliaryUnavailable
       };
       const display = (value, field2) => field2 === "summaryModel" ? value ? modelName(value) : "\u2014" : field2 === "summaryMode" ? modeLabel[value] : value || "\u2014";
       const reset = () => {
@@ -5790,7 +5610,6 @@
         if (!validToken(token)) invalid.token = "invalidKey";
         if (switchConnection2 && !token) invalid.token = "destinationToken";
         if (token && !prepareKey2 && credential.status === "ready" && !credential.writable) invalid.token = "keyReadOnly";
-        if (next.summaryMode === "model" && changed(previous.base, next).some((field2) => ["summaryMode", "summaryModel"].includes(field2)) && (!catalog.value || !available(next.summaryModel))) invalid.summaryModel = "invalidModel";
         if (Object.keys(invalid).length) {
           setErrors(invalid);
           if (invalid.apiKeyEnv) advanced.current.open = true;
@@ -5937,40 +5756,15 @@
       const tokenConfigured = !switchConnection && (legacy || credential.status === "ready" && credential.configured);
       const tokenReadOnly = !switchConnection && !legacy && credential.status === "ready" && !credential.writable;
       const tokenStatus = editor.token ? L.pendingKey : tokenReadOnly ? L.keyReadOnly : tokenConfigured ? L.savedKey : credential.status === "loading" ? L.checkingKey : credential.status === "error" ? L.unknownKey : L.missingKey;
-      const selected = editor.draft.summaryMode === "model" && editor.draft.summaryModel ? modelKey(editor.draft.summaryModel) : editor.draft.summaryMode;
-      const selectedMissing = editor.draft.summaryMode === "model" && !available(editor.draft.summaryModel);
-      const selectedUnavailable = selectedMissing && catalog.status === "ready";
-      const { items, size } = React.useMemo(() => {
-        const items2 = [{ id: "default", text: L.follow, label: L.follow, position: 1 }];
-        let size2 = 1;
-        for (const group of groups) {
-          items2.push({ id: `provider:${group.id}`, provider: group.id, disabled: true, text: group.name });
-          const names = /* @__PURE__ */ new Map();
-          for (const model of group.models) names.set(model.name, (names.get(model.name) || 0) + 1);
-          for (const model of group.models) {
-            const id = modelKey({ provider: group.id, model: model.id });
-            const text = names.get(model.name) > 1 ? `${model.name} (${model.id})` : model.name;
-            items2.push({ id, text, label: `${text} \xB7 ${group.name}`, position: ++size2 });
-          }
-        }
-        if (selectedMissing) {
-          const status = catalog.status === "loading" ? L.modelLoading : catalog.status === "error" ? L.modelError : L.unavailable;
-          const text = `${modelName(editor.draft.summaryModel)} (${status})`;
-          items2.push({ id: selected, text, label: text, disabled: true, position: ++size2 });
-        }
-        return { items: items2, size: size2 };
-      }, [groups, selected, selectedMissing, catalog.status, L]);
-      const selectedItem = items.find((item) => item.id === selected);
-      const selectedLabel = selectedMissing ? modelName(editor.draft.summaryModel) : selectedItem?.text ?? modeLabel[editor.draft.summaryMode];
       const legacySummary = editor.base.summaryMode === "model" ? modelName(editor.base.summaryModel) : modeLabel[editor.base.summaryMode];
-      const migration = nativeSummary && editor.base.summaryMode !== "default" && h(
+      const migration = editor.base.summaryMode !== "default" && h(
         "section",
         { className: "mf-settings-field-heading" },
         h("p", null, L.legacySummary, " ", legacySummary),
         editor.draft.summaryMode === "default" ? h("p", { role: "status" }, L.adoptionPending) : button(
           L.adoptTask,
           () => edit({ draft: { ...editorRef.current.draft, summaryMode: "default" } }, "summaryMode"),
-          { variant: "outline", disabled: !!busy || !writable || !info.auxiliaryAvailable }
+          { variant: "outline", disabled: !!busy || !writable || !auxiliaryAvailable }
         )
       );
       const showReceipts = !busy && result?.connection !== "connected";
@@ -6029,41 +5823,8 @@
                 prepareKey && h("p", null, L.newRefHelp)
               )
             ),
-            nativeSummary && h("p", { role: "status" }, info.auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
-            nativeSummary ? migration : h(
-              "section",
-              { className: "mf-settings-group", "aria-label": L.summary },
-              field(
-                L.summaryModel,
-                "summaryModel",
-                h(ModelPicker, {
-                  ...attrs("summaryModel"),
-                  items,
-                  size,
-                  value: selected,
-                  label: selectedLabel,
-                  field: L.summaryModel,
-                  "aria-label": `${L.summaryModel}: ${selectedItem?.label ?? selectedLabel}`,
-                  disabled: !!busy || !writable,
-                  onChange: (value) => {
-                    const specific = value.startsWith("[") ? JSON.parse(value) : null;
-                    edit({ draft: {
-                      ...editorRef.current.draft,
-                      summaryMode: specific ? "model" : value,
-                      summaryModel: specific ? { provider: specific[0], model: specific[1] } : editorRef.current.draft.summaryModel
-                    } }, "summaryModel");
-                  }
-                }),
-                button(L.modelRefresh, () => setRefresh((n) => n + 1), { size: "sm", className: "mf-settings-refresh", disabled: !!busy || catalog.status === "loading" || catalog.refreshing })
-              ),
-              catalog.status !== "ready" ? h("p", { role: "status" }, catalog.status === "loading" ? L.modelLoading : catalog.value ? L.modelRefreshError : L.modelError) : editor.draft.summaryMode === "default" ? h("p", { "data-summary-default-model": true }, L.current, ": ", modelName(catalog.value.default), !available(catalog.value.default) && ` (${L.unavailable})`) : editor.draft.summaryMode === "model" && h(
-                "p",
-                { role: "status", className: selectedUnavailable ? "mf-settings-error" : void 0 },
-                selectedUnavailable ? L.modelUnavailable : `${L.selectedModel}: ${modelName(editor.draft.summaryModel)}`
-              ),
-              catalog.status === "ready" && !groups.length && h("p", null, L.modelEmpty),
-              catalog.value?.failures?.length > 0 && h("p", { role: "status" }, L.modelFailures, " ", catalog.value.failures.map((group) => group.name).join(", "))
-            )
+            h("p", { role: "status" }, auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
+            migration
           ),
           h(
             "footer",
@@ -6162,14 +5923,6 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
       if (!current()) throw new Error("Connection changed");
     };
     return {
-      async models() {
-        ensure();
-        const models = ctx.get("remote.models");
-        const result = await (models ? models.catalog() : ctx.remote.session.modelCatalog());
-        ensure();
-        if (!result.ok) throw new Error("Model catalog unavailable");
-        return result.value;
-      },
       async credential(ref) {
         ensure();
         const result = await ctx.remote.credentials.describe([ref]);
@@ -6179,13 +5932,7 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
         return { configured, writable };
       },
       subscribe(refresh) {
-        const releases = [
-          "llm/adapters-updated",
-          "llm/models-updated",
-          "settings/document-updated",
-          "credentials/record-updated",
-          "credentials/reference-updated"
-        ].map((event) => ctx.remote.$on(event, () => {
+        const releases = ["settings/document-updated", "credentials/record-updated", "credentials/reference-updated"].map((event) => ctx.remote.$on(event, () => {
           if (current()) refresh();
         }));
         return () => releases.forEach((release) => release());
@@ -6260,7 +6007,6 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
 .mf-settings { box-sizing: border-box; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.5; }
 .mf-settings-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .mf-settings-group { min-width: 0; }
-.mf-settings .mf-settings-refresh { height: 20px; padding-inline: 8px; margin-inline-end: -8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .mf-settings summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; min-height: 32px; }
 .mf-settings summary::after { content: ''; flex: none; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(45deg) translate(-1px, -1px); }
 .mf-settings details[open] > summary::after { transform: rotate(225deg); }
@@ -6272,25 +6018,12 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
 .mf-settings-field label { flex: 1 1 min-content; min-width: 0; line-height: 20px; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
 .mf-settings-token-state { display: inline-flex; align-items: center; align-self: center; line-height: 1; }
 .mf-settings-token-state > span { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; line-height: 1; }
-.mf-settings .mf-settings-input, .mf-settings .mf-settings-model-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; background: var(--dsw-alias-bg-layer-1); }
+.mf-settings .mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; background: var(--dsw-alias-bg-layer-1); }
 .mf-settings button, .mf-settings .mf-settings-input { border-radius: var(--dsw-radius-lg, 16px); }
 .mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; padding-inline: 0; font: inherit; font-size: 14px; line-height: 1.5; }
 .mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
 .mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }
-.mf-settings .mf-settings-model-picker { display: flex; width: 100%; min-width: 0; }
-.mf-settings .mf-settings-model-trigger { padding-inline: 11px 8px; justify-content: space-between; gap: 12px; border: 1px solid var(--dsw-alias-border-l4); box-shadow: none; color: inherit; font: inherit; text-align: left; }
-.mf-settings-model-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mf-settings-model-trigger > svg, .mf-settings-model-menu button > svg { flex: none; pointer-events: none; }
-.mf-settings-model-trigger > svg { color: var(--dsw-alias-label-secondary); }
-/* The shared Menu supplies the anchor width as its minimum, including viewport clamping. */
-.mf-settings-model-menu[role=menu] { width: 0; max-width: var(--dsh-anchored-max-width, calc(100vw - 24px)); max-height: min(360px, var(--dsh-anchored-max-height, calc(100dvh - 24px))); }
-.mf-settings-model-menu [role=group] { min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
-.mf-settings-model-menu [data-model-provider], .mf-settings-model-menu [role=menuitemradio] { position: absolute; inset-inline-start: 0; width: 100%; box-sizing: border-box; padding-inline: 10px; }
-.mf-settings-model-menu [data-model-provider] { line-height: 34px; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mf-settings-model-menu [role=menuitemradio] { justify-content: space-between; text-align: left; }
-.mf-settings-model-menu [role=menuitemradio]:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
-.mf-settings .mf-settings-model-trigger:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
-.mf-settings-input:has(input[aria-invalid=true]), .mf-settings .mf-settings-model-trigger[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
+.mf-settings-input:has(input[aria-invalid=true]) { border-color: var(--dsw-alias-state-error-primary); }
 .mf-settings summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .mf-settings p { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .mf-settings p + p { margin-top: 4px; }
@@ -6335,7 +6068,7 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
 .mf-settings-confirm { max-width: 440px; }
 @media (pointer: coarse) { .mf-settings-input input { font-size: 16px; } }
 @media (max-width: 767px) {
-  .mf-settings button, .mf-settings .mf-settings-input, .mf-settings summary, .mf-settings-confirm button, .mf-settings-model-menu [role=menuitem] { min-height: 44px; }
+  .mf-settings button, .mf-settings .mf-settings-input, .mf-settings summary, .mf-settings-confirm button { min-height: 44px; }
 }
 `;
 
@@ -6359,7 +6092,7 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
         );
       }
       return {
-        inject: ["slots", "locale", "layout", "connection", "sessions", "workspaces", "conversation", "uiWorkspace", "configForms", "remote", "remote.credentials", "remote.session"],
+        inject: ["slots", "locale", "layout", "connection", "sessions", "workspaces", "conversation", "uiWorkspace", "configForms", "remote", "remote.credentials"],
         apply(ctx) {
           let disposed = false;
           const settingsMemory = createSettingsMemory();

@@ -1,4 +1,4 @@
-// DSH supplies these public modules from its own profile. They don't exist on 0.3.
+// The host supplies the slot module; standalone tests can run without it.
 const api = await import('@deepseek-ai/dsh-auxiliary-model/slot').catch(error => {
   if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("'@deepseek-ai/dsh-auxiliary-model'")) throw error
 })

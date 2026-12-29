@@ -671,8 +671,9 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     const query = { status: 'unread', globally_visible: true, order: 'id', direction: 'desc', limit: MAIN_PAGE_SIZE }
     const ids = []
     let expected
+    let last = Infinity
     do {
-      if (ids.length) query.before_entry_id = ids.at(-1)
+      if (ids.length) query.before_entry_id = last
       const raw = await exchange(s, '/v1/entries/ids', query, { deadline, signal })
       const page = raw?.entry_ids
       // total is the number below this cursor, including this page. Never write a partial snapshot.
@@ -683,8 +684,9 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       }
       expected ??= raw.total
       for (const entryId of page) {
-        if (!isId(entryId) || (ids.length && entryId >= ids.at(-1))) throw new ReaderError(502, 'Miniflux returned an invalid main feed cursor.')
+        if (!isId(entryId) || entryId >= last) throw new ReaderError(502, 'Miniflux returned an invalid main feed cursor.')
         ids.push(entryId)
+        last = entryId
       }
     } while (ids.length < expected)
     return ids
@@ -713,17 +715,15 @@ export function createMinifluxService(config = {}, dependencies = {}) {
           return { configured: info?.configured === true, writable: info?.writable === true }
         } catch { return { configured: false, writable: false } }
       }
-      const selection = dependencies.defaultModel?.()
       return {
         namespace: dependencies.settingsNamespace || 'miniflux-reader',
         baseUrl: c.baseUrl || '', apiKeyEnv: ref,
         legacyKeyFile: !c.apiKeyEnv && Boolean(c.apiKeyFile || env.MINIFLUX_API_KEY_FILE),
-        nativeSummary: Boolean(dependencies.getAuxiliaryResolver),
+        nativeSummary: true, // Already-open settings tabs still read this during hot update.
         auxiliaryAvailable: typeof dependencies.getAuxiliaryResolver?.() === 'function',
         summaryMode: c.summaryMode || 'default',
         summaryModel: c.summaryModel ? { provider: c.summaryModel.provider, model: c.summaryModel.model } : null,
-        defaultModel: selection ? { provider: selection.provider, model: selection.model } : null,
-        credential: await describe(ref), summaryCredential: await describe('DEEPSEEK_API_KEY'),
+        credential: await describe(ref),
       }
     },
     async checkConnection(opts = {}) {
@@ -853,10 +853,13 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         sent = true; result.sent = true; result.uncertain = uncertain
         let remaining = 0; let newer = 0
         if (snapshot) {
-          const targets = new Set(snapshot)
-          for (const id of await mainUnreadIds(s, deadline)) {
-            if (targets.has(id)) remaining++
-            else if (id > head) newer++
+          const afterIds = await mainUnreadIds(s, deadline)
+          // Both lists are validated in descending order. Count intersections without a second 100k-ID set.
+          let cursor = 0
+          for (const entryId of afterIds) {
+            if (entryId > head) { newer++; continue }
+            while (cursor < snapshot.length && snapshot[cursor] > entryId) cursor++
+            if (cursor < snapshot.length && snapshot[cursor] === entryId) { remaining++; cursor++ }
           }
         } else {
           const [total, newest] = await scopeUnread(s, scope, target, deadline)
@@ -908,19 +911,16 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       try {
         await verifyScope()
         if (mode !== 'deepseek-api') {
-          const native = mode === 'auxiliary' || (mode === 'default' && !!dependencies.getAuxiliaryResolver)
-          const resolve = native && dependencies.getAuxiliaryResolver?.()
+          const native = mode !== 'model'
+          const resolve = native ? dependencies.getAuxiliaryResolver?.() : undefined
           const selection = native
             ? await resolveAuxiliary(resolve, dependencies.defaultModel, signal)
-            : { route: mode === 'default' ? dependencies.defaultModel?.() : summaryConfig.summaryModel, configure: lowestEffort }
+            : { route: summaryConfig.summaryModel, configure: lowestEffort }
           const { route } = selection
           const llm = dependencies.getLlm?.()
           if (!route?.provider || !route?.model || !llm) throw new ReaderError(503, 'Select an available summary model in Miniflux settings or configure the DSH default model.')
           if (mode === 'model') {
-            const available = await abortableSummary(async () => {
-              if (!llm.listProviders().some(provider => provider.id === route.provider)) return false
-              return (await llm.listModels(route.provider)).some(model => model.id === route.model)
-            }, signal)
+            const available = await abortableSummary(() => llm.isModelInCatalog(route.provider, route.model), signal)
             if (!available) throw new ReaderError(503, 'The selected summary model is no longer available. Choose another model in Miniflux settings.', { code: 'summary_model_unavailable' })
             signalCheck(signal)
           }

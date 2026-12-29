@@ -125,12 +125,14 @@ test('a missing connection endpoint warns once, unlike a missing article or canc
 
 const article = { entry_id: 4321, prompt: 'private article', input_version: 'private-version' }
 const model = { provider: 'private-provider', model: 'private-model' }
+const resolveDefault = async primary => ({ route: await primary(), configure: c => c })
+const resolver = () => resolveDefault
 
 test('summary distinguishes preparation and stream failures without passing through arbitrary adapter codes', async t => {
   const warnings = capture(t)
   let code = 'SIWC_UNSUPPORTED_PARAMETER'
   const llm = { async prepareCall() { throw Object.assign(new Error('private credentials'), { code }) } }
-  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model })
+  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model, getAuxiliaryResolver: resolver })
   const request = reader(service)
   const result = await request('summary', article)
   assert.equal(result.status, 502)
@@ -157,7 +159,7 @@ test('summary caller and provider cancellations stay quiet, but the reader deadl
   const warnings = capture(t)
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const llm = { prepareCall: () => ({ async *stream() { yield { type: 'finish', reason: { kind: 'aborted' } } } }) }
-  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model })
+  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model, getAuxiliaryResolver: resolver })
   const request = reader(service)
   assert.equal((await request('summary', article)).status, 502)
   llm.prepareCall = () => { throw new DOMException('private cancellation', 'AbortError') }
@@ -176,7 +178,7 @@ test('summary caller and provider cancellations stay quiet, but the reader deadl
 
 test('model selection, credential, direct HTTP and invalid output failures are distinguishable', async t => {
   const warnings = capture(t)
-  const pinned = summaryService({ summaryMode: 'model', summaryModel: model }, { getLlm: () => ({ listProviders: () => [] }) })
+  const pinned = summaryService({ summaryMode: 'model', summaryModel: model }, { getLlm: () => ({ isModelInCatalog: async () => false }) })
   await assert.rejects(pinned.summary(article, summaryScope), { code: 'summary_model_unavailable' })
   const config = { summaryMode: 'deepseek-api' }
   await assert.rejects(summaryService(config).summary(article, summaryScope), { status: 503 })
@@ -200,7 +202,7 @@ test('invalid host output logs only its classification, never the output or reas
     yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'private thoughts' } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   } }) }
-  const request = reader(summaryService({}, { getLlm: () => llm, defaultModel: () => model }))
+  const request = reader(summaryService({}, { getLlm: () => llm, defaultModel: () => model, getAuxiliaryResolver: resolver }))
   assert.equal((await request('summary', article)).status, 502)
   assert.deepEqual(warnings(), [['[miniflux-reader] purpose=summary stage=stream code=invalid_response']])
 })
@@ -230,7 +232,7 @@ test('request deadlines warn, but successful page-size recovery and shutdown sta
 test('summary admission warns only on service failure, not stale scope, invalid input or disposal', async t => {
   const warnings = capture(t)
   const llm = { prepareCall: () => new Promise(() => {}) }
-  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model })
+  const service = summaryService({}, { getLlm: () => llm, defaultModel: () => model, getAuxiliaryResolver: resolver })
   await assert.rejects(service.summary({}, summaryScope), { status: 400 })
   await assert.rejects(service.summary(article, { accountScope: 'stale' }), { status: 409 })
   const first = assert.rejects(service.summary(article, summaryScope), { status: 504 })
