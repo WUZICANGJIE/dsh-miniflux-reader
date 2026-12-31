@@ -76,6 +76,8 @@ const L = {
   discussDraftKept: 'The new chat already had a draft or attachments, so they were kept and the article context was not added. Nothing was sent; you can copy the context below.',
   discussNoWorkspace: 'Choose or create a workspace in DSH, then try Discuss again. Nothing was sent.',
   discussWorkspaceNotReady: 'DSH workspaces are still loading. Open a workspace, then try Discuss again. Nothing was sent.',
+  discussWorkspaceUnavailable: 'The selected workspace is unavailable. Choose another discussion workspace in Miniflux Reader settings.',
+  discussSettingsFailed: 'Could not read the discussion workspace. Check Miniflux Reader settings and try again.',
   discussUnsupported: 'This DSH version cannot prepare a discussion draft. You can copy the article context below.',
   discussCancelled: 'Discussion was cancelled because the connection, selection or navigation changed. Nothing was sent; check your chat drafts before trying again.',
   summaryTitle: 'Summary',
@@ -224,6 +226,8 @@ const ZH = Object.freeze({
   discussDraftKept: '新对话中已有草稿或附件，已保留且未加入文章内容。未发送任何内容；你可以复制下方的内容。',
   discussNoWorkspace: '请先在 DSH 中选择或创建工作区，再次点击“讨论”。未发送任何内容。',
   discussWorkspaceNotReady: 'DSH 工作区仍在加载。请先打开工作区，再次点击“讨论”。未发送任何内容。',
+  discussWorkspaceUnavailable: '所选工作区不可用。请在 Miniflux 阅读器设置中重新选择讨论工作区。',
+  discussSettingsFailed: '无法读取讨论工作区。请检查 Miniflux 阅读器设置后重试。',
   discussUnsupported: '这个 DSH 版本无法准备讨论草稿。你可以复制下方的文章内容。',
   discussCancelled: '连接、所选文章或页面发生变化，已取消讨论。未发送任何内容；再次尝试前请检查对话草稿。',
   summaryTitle: '总结',
@@ -4526,6 +4530,7 @@ function HandoffPrompt({ pending, actions }) {
   const explain = pending.reason === 'insert-unknown' ? L.discussInsertUnknown : pending.reason === 'open-failed' ? L.discussOpenFailed
     : pending.reason === 'composer-not-ready' ? L.discussNotReady : pending.reason === 'draft-not-empty' ? L.discussDraftKept
     : pending.reason === 'no-workspace' ? L.discussNoWorkspace : pending.reason === 'workspace-not-ready' ? L.discussWorkspaceNotReady
+    : pending.reason === 'workspace-unavailable' ? L.discussWorkspaceUnavailable : pending.reason === 'workspace-settings-failed' ? L.discussSettingsFailed
     : pending.reason === 'unsupported-host' ? L.discussUnsupported : pending.reason === 'cancelled' ? L.discussCancelled
     : pending.status === 'unknown' ? L.handoffUnknown : pending.status === 'sent' ? L.handoffSent : pending.warning ? L.handoffMoved : pending.reason === 'no-target' || pending.reason === 'owner-mismatch'
     ? L.handoffNoTarget

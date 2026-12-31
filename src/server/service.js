@@ -706,6 +706,26 @@ export function createMinifluxService(config = {}, dependencies = {}) {
   }
   return {
     get disposed() { return disposed },
+    async discussionWorkspace({ signal, accountScope }) {
+      // status(expectedScope) folds mismatches into 'not configured'. Read the actual
+      // identity on both sides of the pin, without loading the Settings metadata.
+      const config = { ...configuration() }
+      const verify = async admittedEpoch => {
+        const { account_scope: actual } = await status({ signal })
+        const latest = configuration()
+        const changed = ['baseUrl', 'apiKeyEnv', 'apiKeyFile', 'scopeId'].some(field => config[field] !== latest[field])
+        if (changed || !actual || actual !== accountScope || admittedEpoch !== undefined && scopeEpoch !== admittedEpoch) {
+          const scope = changed ? (await status({ signal })).account_scope : actual
+          throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: scope || 'unconfigured' })
+        }
+        return actual
+      }
+      await verify()
+      const admittedEpoch = scopeEpoch
+      const discussionWorkspaceId = dependencies.discussionWorkspaceId?.()
+      const scope = await verify(admittedEpoch)
+      return { account_scope: scope, account_epoch: admittedEpoch, discussionWorkspaceId }
+    },
     async configuration() {
       const c = configuration()
       const ref = c.apiKeyEnv ?? 'MINIFLUX_API_KEY'
@@ -724,6 +744,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         summaryMode: c.summaryMode || 'default',
         summaryModel: c.summaryModel ? { provider: c.summaryModel.provider, model: c.summaryModel.model } : null,
         credential: await describe(ref),
+        discussionWorkspaceId: dependencies.discussionWorkspaceId?.(),
       }
     },
     async checkConnection(opts = {}) {

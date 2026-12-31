@@ -19,8 +19,16 @@ function discussionWorkspace(ctx) {
   return selected
 }
 
-/** DSH 0.2.2: create a separate Session and initialize its owned editor model. */
-export function createDiscuss(ctx, { isScopeCurrent = () => true } = {}) {
+function pinnedDirectory(workspaces, id) {
+  const list = workspaces.list.getSnapshot()
+  if (list.phase === 'ready' && list.state === 'idle') return list.items.find(row => row.workspaceId === id)?.path
+}
+
+const unavailable = () => discussionError('workspace-unavailable', 'Choose another discussion workspace in Miniflux settings.')
+
+/** Create a separate Session and initialize its owned editor model. */
+export function createDiscuss(ctx, { api, isScopeCurrent = () => true } = {}) {
+  const scope = api?.scope
   let pending = false
   return async function discuss(article, { prompt, isCurrent = () => true, isArticleCurrent = () => true, signal } = {}) {
     if (pending) throw discussionError('busy', 'A discussion is already being prepared.')
@@ -37,14 +45,47 @@ export function createDiscuss(ctx, { isScopeCurrent = () => true } = {}) {
     pending = true
     try {
       check()
-      const workspaceId = discussionWorkspace(ctx)
+      if (!scope || scope === 'unconfigured') throw discussionError('workspace-settings-failed', 'The article account is unavailable.')
+      let accountEpoch
+      const readWorkspace = async () => {
+        const settings = await api.request('/configuration').catch(() => null)
+        if (settings?.account_scope !== scope || !Number.isSafeInteger(settings.account_epoch) ||
+          typeof settings.discussionWorkspaceId !== 'string') {
+          throw discussionError('workspace-settings-failed', 'Could not verify the discussion workspace.')
+        }
+        accountEpoch ??= settings.account_epoch
+        if (accountEpoch !== settings.account_epoch) throw discussionError('cancelled', 'The article account changed.')
+        return settings.discussionWorkspaceId
+      }
+      const pinned = await readWorkspace()
+      check()
+      const path = pinned && pinnedDirectory(ctx.workspaces, pinned)
+      const checkTarget = (id = pinned) => {
+        check()
+        if (id !== pinned) throw unavailable()
+        if (pinned && (pinnedDirectory(ctx.workspaces, pinned) !== path ||
+          ctx.workspaces.unavailableDirectories.getSnapshot().has(path))) throw unavailable()
+      }
+      if (pinned) {
+        if (!path) throw unavailable()
+        const checked = await ctx.workspaces.checkResources([{ kind: 'dir', path }]).catch(() => false)
+        checkTarget()
+        if (!checked) throw unavailable()
+        // DSH directory checks and editor preparation can each outlast an account change.
+        checkTarget(await readWorkspace())
+      }
+      const workspaceId = pinned || discussionWorkspace(ctx)
       // No sessionId: never reuse DSH's cached blank or an existing draft.
       // An ungrouped Session has a gated composer even when its editor model is ready.
-      const sessionId = await ctx.sessions.create({ workspaceId })
+      const sessionId = await ctx.sessions.create({ workspaceId }).catch(error => {
+        if (pinned && error?.rpcError?.code === 'workspace/not-found') throw unavailable()
+        throw error
+      })
       check()
       reference = ctx.sessions.retain(sessionId, { source: 'controllerOperation', signal: navigation })
       const binding = await reference.ready
-      check()
+      checkTarget()
+      checkTarget(await readWorkspace())
       if (binding !== reference.binding || ctx.sessions.binding(sessionId) !== binding) throw discussionError('open-failed', 'The new chat is no longer available.')
       // The public input facade creates the actual editor model before React mounts.
       // Keeping a pre-existing draft is atomic; no DOM probing or clipboard fallback.

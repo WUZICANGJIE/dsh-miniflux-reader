@@ -9,11 +9,12 @@ export function validateConnection(baseUrl, ref) {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)
 }
 
-const fields = ['baseUrl', 'apiKeyEnv', 'summaryMode', 'summaryModel']
+const fields = ['baseUrl', 'apiKeyEnv', 'discussionWorkspaceId', 'summaryMode', 'summaryModel']
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const changed = (a, b) => fields.filter(field => !same(a[field], b[field]))
 export function settingsValue(value = {}) {
   return { baseUrl: value.baseUrl || '', apiKeyEnv: value.apiKeyEnv ?? 'MINIFLUX_API_KEY',
+    discussionWorkspaceId: value.discussionWorkspaceId ?? '',
     summaryMode: value.summaryMode || 'default', summaryModel: value.summaryModel ? { provider: value.summaryModel.provider, model: value.summaryModel.model } : null }
 }
 const isDirty = editor => changed(editor.base, editor.draft).length > 0 || !!editor.token
@@ -31,9 +32,92 @@ function connectionEdits({ base, draft, token }, info, snapshot) {
   return { legacy, refEdited, switchConnection, prepareKey }
 }
 
+const workspacesReady = list => list.phase === 'ready' && list.state === 'idle'
+
+function workspaceOptions(items, L) {
+  // Match DSH's workspaceDisplayTitle without adding a synthetic default row.
+  const options = [{ id: '', label: L.recentWorkspace }, ...items.map(row => ({
+    id: row.workspaceId, path: row.path,
+    label: row.title === 'default-workspace' ? L.defaultWorkspace : row.title,
+  }))]
+  // Different DSH workspaces can share both a name and a directory.
+  for (const suffix of ['path', 'id']) {
+    const seen = new Set(), duplicates = new Set()
+    for (const { label } of options) {
+      if (seen.has(label)) duplicates.add(label)
+      seen.add(label)
+    }
+    for (const option of options) {
+      if (option.id && duplicates.has(option.label)) option.label += ` · ${option[suffix]}`
+    }
+  }
+  return options
+}
+
 export function createSettingsPage(React, P) {
   const h = React.createElement
   const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } = React
+  function WorkspaceMenu({ options, status, labels: L, value, onChange, disabled, ...attrs }) {
+    const [open, setOpen] = useState(false)
+    useLayoutEffect(() => { if (disabled) setOpen(false) }, [disabled])
+    const trigger = useRef(null)
+    const selected = options.find(option => option.id === value)
+    const label = status || selected?.label || L.workspaceUnavailable
+    const close = () => setOpen(false)
+    const group = useRef(null)
+    const lostFocus = useRef(false)
+    const previousOptions = useRef(options)
+    const rowRef = React.useCallback(node => () => {
+      if (node === document.activeElement) lostFocus.current = true
+    }, [])
+    useLayoutEffect(() => {
+      const menu = group.current
+      if (menu && (document.activeElement === trigger.current || lostFocus.current && document.activeElement === document.body)) {
+        const row = menu.querySelector('[aria-checked=true]') || menu.firstElementChild
+        row.focus()
+      } else if (menu?.contains(document.activeElement)) {
+        const index = Array.prototype.indexOf.call(menu.children, document.activeElement)
+        if (previousOptions.current[index]?.id !== options[index]?.id) {
+          document.activeElement.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }
+      }
+      previousOptions.current = options
+      lostFocus.current = false
+    }, [open, options])
+    const returnFocus = () => {
+      close()
+      trigger.current?.focus({ preventScroll: true })
+    }
+    // DSH's ordinary menu rows commit on Tab. This field only commits on activation.
+    const navigate = event => {
+      const { key, target, currentTarget } = event
+      if (key === 'Tab' || key === 'Escape') {
+        event.stopPropagation()
+        if (key === 'Escape') event.preventDefault()
+        returnFocus()
+        return
+      }
+      const { firstElementChild: first, lastElementChild: last } = currentTarget
+      const next = key === 'Home' ? first : key === 'End' ? last
+        : key === 'ArrowDown' ? target.nextElementSibling || first : key === 'ArrowUp' ? target.previousElementSibling || last : null
+      if (next) { event.preventDefault(); next.focus() }
+    }
+    const choose = id => {
+      returnFocus()
+      if (id !== value) onChange(id)
+    }
+    const anchor = h(P.Button, { ...attrs, ref: trigger, type: 'button', variant: 'outline', disabled,
+      className: 'mf-settings-input mf-workspace-trigger', 'aria-label': `${L.discussionWorkspaceId}: ${label}`,
+      'aria-haspopup': 'menu', 'aria-expanded': open, onClick: event => { event.currentTarget.focus(); setOpen(!open) } },
+      h('span', null, label), P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, 'aria-hidden': true }))
+    const menu = h(P.Menu, { anchor, open, onClose: close, portal: true, minWidthFromAnchor: true, maxVisibleRows: 8,
+      autoFocus: false, listClassName: 'mf-workspace-menu' },
+      h('div', { ref: group, role: 'group', 'aria-label': L.discussionWorkspaceId, onKeyDown: navigate }, options.map(({ id, label }) =>
+        h(P.Button, { key: id, ref: rowRef, type: 'button', role: 'menuitemradio', 'aria-checked': id === value, tabIndex: -1,
+          onClick: () => choose(id) }, h('span', null, label),
+          id === value && P.IconCheckOutlineRegular && h(P.IconCheckOutlineRegular, { size: 16, 'aria-hidden': true })))))
+    return h(React.Fragment, null, menu, !status && !selected && h('p', { className: 'mf-settings-error', role: 'alert' }, L.reselectWorkspace))
+  }
   function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
     const snapshot = useSyncExternalStore(fn => form.subscribe(fn), () => form.getSnapshot())
     // Values and their revision MUST come from the same accepted native snapshot.
@@ -103,7 +187,12 @@ export function createSettingsPage(React, P) {
       default: L.adoptTask, model: L.summaryModel, 'deepseek-api': L.api,
       auxiliary: auxiliaryAvailable ? L.auxiliary : L.auxiliaryUnavailable,
     }
+    const list = useSyncExternalStore(fn => host.workspaces.subscribe(fn), () => host.workspaces.getSnapshot())
+    const options = React.useMemo(() => workspaceOptions(list.items, L), [list.items, L])
+    const workspaceStatus = snapshot.status !== 'ready' || !snapshot.value ? L.loadError
+      : workspacesReady(list) ? '' : list.state === 'error' ? L.workspaceError : L.workspaceLoading
     const display = (value, field) => field === 'summaryModel' ? (value ? modelName(value) : '—')
+      : field === 'discussionWorkspaceId' ? options.find(option => option.id === value)?.label || L.workspaceUnavailable
       : field === 'summaryMode' ? modeLabel[value] : value || '—'
     const reset = () => {
       const next = form.getSnapshot()
@@ -143,6 +232,13 @@ export function createSettingsPage(React, P) {
       if (saved.revision !== previous.revision) { setNotice('conflict'); return }
       const { refEdited, switchConnection, prepareKey } = connectionEdits(previous, info, saved)
       const next = { ...previous.draft, baseUrl: previous.draft.baseUrl.trim(), apiKeyEnv: previous.draft.apiKeyEnv.trim() }
+      if (next.discussionWorkspaceId && next.discussionWorkspaceId !== previous.base.discussionWorkspaceId) {
+        const list = host.workspaces.getSnapshot()
+        if (!workspacesReady(list) || !list.items.some(row => row.workspaceId === next.discussionWorkspaceId)) {
+          section.current?.querySelector('[data-field="discussionWorkspaceId"]')?.focus()
+          return
+        }
+      }
       const token = previous.token.trim()
       const invalid = {}
       const connectionEdited = next.baseUrl !== previous.base.baseUrl || next.apiKeyEnv !== previous.base.apiKeyEnv || !!token
@@ -295,6 +391,11 @@ export function createSettingsPage(React, P) {
             legacy && h('p', null, L.legacy),
             h('details', { ref: advanced }, h('summary', null, L.advanced), input('apiKeyEnv', { maxLength: 128, spellCheck: false }),
               prepareKey && h('p', null, L.newRefHelp))),
+          field(L.discussionWorkspaceId, 'discussionWorkspaceId', h(WorkspaceMenu, {
+            ...attrs('discussionWorkspaceId'), options, status: workspaceStatus, labels: L, value: editor.draft.discussionWorkspaceId,
+            disabled: !!busy || !writable || !!workspaceStatus,
+            onChange: discussionWorkspaceId => edit({ draft: { ...editorRef.current.draft, discussionWorkspaceId } }, 'discussionWorkspaceId'),
+          })),
           h('p', { role: 'status' }, auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
           migration),
         h('footer', { className: 'mf-settings-actions' },

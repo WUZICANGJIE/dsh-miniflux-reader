@@ -70,7 +70,7 @@ window.__ModuleLoader__.load({
                 : 'Open Plugins → Miniflux Reader → Settings.')
             },
           }), [current])
-          const discuss = React.useMemo(() => createDiscuss(ctx, { isScopeCurrent: current }), [current])
+          const discuss = React.useMemo(() => createDiscuss(ctx, { api: adapter, isScopeCurrent: current }), [adapter, current])
           const scope = React.useMemo(() => ({ connectionId: `dsh:${generation?.id ?? 'disconnected'}:${selectedAccount.epoch}`, profile: selectedAccount.id || 'default' }), [generation, selectedAccount])
           React.useEffect(() => {
             if (!generation) return

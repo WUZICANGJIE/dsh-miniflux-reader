@@ -28,7 +28,7 @@ async function fixture(t, options = {}) {
   const verified = []
   const calls = [], mutations = [], listeners = new Set(), updates = new Set()
   let value = { baseUrl: 'https://saved.test', apiKeyEnv: 'FIXTURE_KEY', summaryMode: 'default', summaryModel: null, ...options.value }
-  let snapshot = { status: 'ready', value, writable: options.writable ?? true, revision: 2 }
+  let snapshot = { status: 'ready', value, writable: options.writable ?? true, revision: 2, ...options.snapshot }
   const state = { accepted: true, keyFailure: false, connectionFailure: false, ...options }
   const form = { getSnapshot: () => snapshot, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
     mutate: async (ops, revision) => {
@@ -55,7 +55,13 @@ async function fixture(t, options = {}) {
     }
     throw new Error('Unexpected request')
   } }
+  const workspaceListeners = new Set()
+  let workspaces = { phase: 'ready', state: 'idle', items: options.workspaces || [] }
   const host = {
+    workspaces: {
+      getSnapshot: () => workspaces,
+      subscribe: fn => { workspaceListeners.add(fn); return () => workspaceListeners.delete(fn) },
+    },
     credential: async ref => state.credentialLoader ? state.credentialLoader(ref) : ({ configured: state.credentialConfigured ?? credentials.has(ref), writable: true }),
     subscribe: fn => { updates.add(fn); return () => updates.delete(fn) },
   }
@@ -83,6 +89,10 @@ async function fixture(t, options = {}) {
   }
   return { credentials, verified, calls, mutations, state, props, memory, cache, click, input, type, buttons, mount, unmount,
     node: () => container, value: () => value,
+    updateWorkspaces: async next => act(async () => {
+      workspaces = { ...workspaces, ...next }
+      workspaceListeners.forEach(fn => fn())
+    }),
     publish: async next => act(async () => publish({ ...value, ...next })),
     refresh: async () => act(async () => updates.forEach(fn => fn())),
     render: async changes => { Object.assign(props, changes); await act(async () => root.render(h(Settings, props))) },
@@ -127,13 +137,161 @@ test('connection fields share the standard DSH settings surface', async t => {
   }
 })
 
+const workspaces = [
+  { workspaceId: 'one', title: 'Default', path: '/default' },
+  { workspaceId: 'two', title: 'Temp', path: '/tmp/a' },
+  { workspaceId: 'three', title: 'Temp', path: '/tmp/b' },
+]
+const recent = 'Most recently used workspace'
+const workspaceButton = f => f.input('discussionWorkspaceId')
+const choices = f => [...f.node().querySelectorAll('[role=menuitemradio]')]
+
+test('discussion workspace saves only a stable ID through the revisioned form and can return to recent', async t => {
+  const f = await fixture(t, { workspaces })
+  assert.equal(workspaceButton(f)?.labels[0].textContent, 'Discussion workspace')
+  assert.equal(workspaceButton(f).textContent, recent)
+  await f.click(recent)
+  assert.deepEqual(choices(f).map(row => row.textContent), [recent, 'Default', 'Temp · /tmp/a', 'Temp · /tmp/b'])
+  await f.click('Temp · /tmp/b')
+  assert.deepEqual(f.mutations, [])
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [{ ops: [{ op: 'set', path: ['discussionWorkspaceId'], value: 'three' }], revision: 2 }])
+  await f.unmount(); await f.mount()
+  await f.render({ locale: 'zh-CN' })
+  assert.equal(workspaceButton(f).labels[0].textContent, '讨论工作区')
+  assert.equal(workspaceButton(f).textContent, 'Temp · /tmp/b')
+  await f.click('Temp · /tmp/b')
+  assert.equal(choices(f)[3].getAttribute('aria-checked'), 'true')
+  await f.click('跟随最近使用的工作区')
+  await f.click('保存并测试')
+  assert.deepEqual(f.mutations[1], { ops: [{ op: 'set', path: ['discussionWorkspaceId'], value: '' }], revision: 3 })
+  assert.equal(f.calls.some(Array.isArray), false)
+})
+
+async function key(key, shiftKey = false) {
+  const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, shiftKey })
+  await act(async () => document.activeElement.dispatchEvent(event))
+  return event
+}
+
+test('workspace keyboard navigation starts at the saved row; Tab, Shift+Tab and Escape never select', async t => {
+  const f = await fixture(t, { workspaces, value: { discussionWorkspaceId: 'two' } })
+  await f.type('token', 'pending-token')
+  for (const [name, shift] of [['Tab', false], ['Tab', true], ['Escape', false]]) {
+    workspaceButton(f).focus()
+    await f.click('Temp · /tmp/a')
+    assert.equal(document.activeElement.getAttribute('aria-checked'), 'true')
+    await key('ArrowDown')
+    assert.equal(document.activeElement.textContent, 'Temp · /tmp/b')
+    const event = await key(name, shift)
+    if (name === 'Tab') assert.equal(event.defaultPrevented, false)
+    assert.equal(choices(f).length, 0)
+    assert.ok(document.activeElement === workspaceButton(f))
+    assert.equal(workspaceButton(f).textContent, 'Temp · /tmp/a')
+    assert.equal(f.input('token').value, 'pending-token')
+  }
+  assert.deepEqual(f.mutations, [])
+})
+
+test('live workspace updates preserve selection by ID and recover focus when a row disappears', async t => {
+  const f = await fixture(t, { workspaces, value: { discussionWorkspaceId: 'two' } })
+  await f.click('Temp · /tmp/a')
+  await key('End')
+  const next = [{ ...workspaces[1], title: 'Renamed' }, workspaces[0], { ...workspaces[0], workspaceId: 'four' }]
+  await f.updateWorkspaces({ items: next })
+  assert.ok(document.activeElement === choices(f)[1])
+  assert.equal(workspaceButton(f).textContent, 'Renamed')
+  assert.equal(choices(f)[1].getAttribute('aria-checked'), 'true')
+  assert.notEqual(choices(f)[2].textContent, choices(f)[3].textContent)
+  await f.updateWorkspaces({ items: next.slice(1) })
+  assert.match(workspaceButton(f).textContent, /unavailable/i)
+  assert.match(f.node().textContent, /choose another workspace/i)
+  assert.equal(choices(f).some(row => row.getAttribute('aria-checked') === 'true'), false)
+  assert.equal(f.memory.dirty(), false)
+  await f.render({ locale: 'zh' })
+  assert.match(f.node().textContent, /请重新选择工作区/)
+  await f.updateWorkspaces({ items: workspaces })
+  assert.equal(workspaceButton(f).textContent, 'Temp · /tmp/a')
+  assert.deepEqual(f.mutations, [])
+})
+
+test('an incomplete workspace list or a removed draft choice cannot silently change the saved ID', async t => {
+  const f = await fixture(t, { workspaces })
+  await f.click(recent)
+  await f.click('Default')
+  await f.updateWorkspaces({ state: 'loading' })
+  assert.ok(workspaceButton(f).disabled)
+  assert.match(f.node().textContent, /loading workspaces/i)
+  await f.updateWorkspaces({ state: 'error' })
+  assert.match(f.node().textContent, /could not load workspaces/i)
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  await f.updateWorkspaces({ state: 'idle', items: [] })
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [])
+  assert.ok(f.memory.dirty())
+  await f.click('Workspace unavailable')
+  await f.click(recent)
+  assert.equal(f.memory.dirty(), false)
+})
+
+test('workspace conflicts show the actual choices and keep the intended ID on rebase', async t => {
+  const f = await fixture(t, { workspaces })
+  await f.click(recent)
+  await f.click('Default')
+  await f.publish({ discussionWorkspaceId: 'three' })
+  const diff = f.node().querySelector('.mf-settings-diff')
+  assert.match(diff.textContent, /Saved elsewhere: Temp · \/tmp\/b/)
+  assert.match(diff.textContent, /My draft: Default/)
+  await f.click('Keep my edits')
+  await f.click('Save and test')
+  assert.deepEqual(f.mutations, [{ ops: [{ op: 'set', path: ['discussionWorkspaceId'], value: 'one' }], revision: 3 }])
+})
+
+test('a failed form read never displays recent as the saved discussion preference', async t => {
+  const f = await fixture(t, { workspaces, snapshot: { status: 'unavailable', value: undefined, writable: false } })
+  assert.equal(workspaceButton(f).disabled, true)
+  assert.match(workspaceButton(f).textContent, /could not load settings/i)
+  assert.deepEqual(f.mutations, [])
+})
+
+test('a reordered menu reveals the same focused workspace without stealing focus on an outside refresh', async t => {
+  const f = await fixture(t, { workspaces })
+  await f.click(recent)
+  await key('End')
+  const focused = document.activeElement
+  const reveals = []
+  focused.scrollIntoView = options => reveals.push(options.block)
+  await f.updateWorkspaces({ items: [...workspaces] })
+  assert.deepEqual(reveals, [])
+  await f.updateWorkspaces({ items: [...workspaces].reverse() })
+  assert.ok(document.activeElement === focused)
+  assert.deepEqual(reveals, ['nearest'])
+  f.input('token').focus()
+  await f.updateWorkspaces({ items: [] })
+  assert.ok(document.activeElement === f.input('token'))
+  assert.equal(f.memory.dirty(), false)
+})
+
+test('only a registered automatic default-workspace title gets the localized DSH name', async t => {
+  const row = { workspaceId: 'first-use', title: 'default-workspace', path: '/automatic' }
+  const f = await fixture(t, { workspaces: [row], value: { discussionWorkspaceId: row.workspaceId } })
+  assert.equal(workspaceButton(f).textContent, 'Default workspace')
+  await f.render({ locale: 'zh' })
+  assert.equal(workspaceButton(f).textContent, '默认工作区')
+  await f.updateWorkspaces({ items: [{ ...row, title: '临时' }] })
+  await f.click('临时')
+  assert.deepEqual(choices(f).map(row => row.textContent), ['跟随最近使用的工作区', '临时'])
+  assert.deepEqual(f.mutations, [])
+})
+
 test('read-only bundle settings show the saved configuration but cannot edit it or the token', async t => {
   const f = await fixture(t, { writable: false, value: { summaryMode: 'model', summaryModel: { provider: 'custom', model: 'chosen' } } })
   assert.match(f.node().textContent, /read-only/)
   assert.equal(f.input('baseUrl').value, 'https://saved.test')
   assert.equal(f.input('apiKeyEnv').value, 'FIXTURE_KEY')
   assert.equal(f.input('token').value, '')
-  for (const name of ['baseUrl', 'apiKeyEnv', 'token']) assert.equal(f.input(name).disabled, true)
+  for (const name of ['baseUrl', 'apiKeyEnv', 'token', 'discussionWorkspaceId']) assert.equal(f.input(name).disabled, true)
   assert.equal(f.buttons('Use Article summary settings')[0].disabled, true)
   await f.click('Save and test')
   assert.deepEqual(f.mutations, [])

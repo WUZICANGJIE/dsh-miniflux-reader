@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeRoutes, apply, inject } from '../index.js'
+import { makeRoutes, apply, inject, Config } from '../index.js'
 
 function setup() {
   const calls = []
@@ -20,6 +20,30 @@ test('only semantic routes mount on the authenticated owner-only Connection regi
   for (const route of routes) {
     assert.equal(route.requestBody, route.methods[0] === 'GET' ? 'buffered' : 'streaming', 'DSH HTTP bridge cannot construct a GET Request with a streaming body')
   }
+})
+
+test('configuration reads the live discussion workspace of this profile, with recent as the upgrade default', async t => {
+  function profile() {
+    const routes = []
+    let id = Config({}).discussionWorkspaceId?.get()
+    apply({
+      credentials: { resolve: async () => ({ value: 'synthetic-key' }), describe: async () => ({ configured: true, writable: true }) },
+      connection: { fetch: { register: route => { routes.push(route); return () => {} } } },
+      effect: effect => t.after(effect()),
+    }, { baseUrl: 'https://reader.test', discussionWorkspaceId: { get: () => id } })
+    const route = routes.find(r => r.path.endsWith('/configuration'))
+    return {
+      set: value => { id = Config({ discussionWorkspaceId: value }).discussionWorkspaceId.get() },
+      read: async () => (await (await route.fetch(new Request('http://localhost' + route.path))).json()).discussionWorkspaceId,
+    }
+  }
+  const a = profile(), b = profile()
+  assert.equal(await a.read(), '')
+  a.set('chosen-id')
+  assert.equal(await a.read(), 'chosen-id')
+  assert.equal(await b.read(), '')
+  a.set('')
+  assert.equal(await a.read(), '')
 })
 
 test('host adapter resolves DSH credentials on each request without returning them', async t => {

@@ -24,6 +24,7 @@ export function routeFor(path, method = 'GET') {
 export function createAdapter({ current = () => true, fetchImpl = fetch, scope = '', notify, onScopeChange } = {}) {
   let accountScope
   return {
+    scope,
     async request(path, { method = 'GET', body, timeoutMs = 25000 } = {}) {
       if (!current()) throw new Error('The reader connection changed.')
       if (path === '/reset' && method === 'POST') return {}
@@ -32,8 +33,9 @@ export function createAdapter({ current = () => true, fetchImpl = fetch, scope =
       const timer = setTimeout(() => controller.abort(), timeoutMs)
       try {
         const headers = { Accept: 'application/json' }
-        const requestedScope = path === '/summary' && scope ? scope : accountScope
-        if (requestedScope && !['/status', '/configuration'].includes(path)) headers['X-Miniflux-Scope'] = requestedScope
+        // Only a reader adapter is bound to an article account. Settings must also open before setup.
+        const requestedScope = path === '/configuration' ? scope : path === '/summary' && scope ? scope : accountScope
+        if (requestedScope && path !== '/status') headers['X-Miniflux-Scope'] = requestedScope
         if (body !== undefined) headers['Content-Type'] = 'application/json'
         const response = await fetchImpl(url, {
           method: method === 'PUT' ? 'POST' : method, credentials: 'same-origin', redirect: 'error', headers,

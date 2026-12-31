@@ -14,6 +14,7 @@ export const Config = z.object({
   apiKeyEnv: z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).role('credential-ref').volatile(),
   apiKeyFile: z.string(),
   scopeId: z.string().default('default'),
+  discussionWorkspaceId: z.string().default('').volatile(),
   summaryMode: z.union(['default', 'auxiliary', 'model', 'deepseek-api']).default('default').volatile(),
   summaryModel: z.union([z.const(null), z.object({
     provider: z.string().pattern(/^[^\s\x00-\x1f\x7f]{1,512}$/).required(),
@@ -85,6 +86,7 @@ export function makeRoutes(service) {
         const options = { signal: request.signal, accountScope: request.headers.get('x-miniflux-scope') }
         // Summary owns admission, dispatch and result checks across model preparation.
         if (suffix === 'summary') return json(await handler({ body, options }))
+        if (suffix === 'configuration' && options.accountScope !== null) return json(await service.discussionWorkspace(options))
         const status = await service.status(options)
         if (options.accountScope && status.account_scope && options.accountScope !== status.account_scope) {
           return json({ detail: 'Nothing was changed. The Miniflux account changed.', code: 'scope_changed', account_scope: status.account_scope }, 409)
@@ -155,6 +157,7 @@ export function apply(ctx, config = {}) {
     resolveCredential: ref => ctx.credentials.resolve(ref),
     describeCredential: ref => ctx.credentials.describe(ref),
     settingsNamespace: ctx.fiber?.entry?.options?.id || 'miniflux-reader',
+    discussionWorkspaceId: () => value('discussionWorkspaceId'),
     defaultModel: () => ctx.get?.('agentDefaultModel')?.currentSelection(),
     getAuxiliaryResolver: bindSummarySlot(ctx, () => value('summaryMode')),
     getLlm: () => ctx.get?.('llm'),

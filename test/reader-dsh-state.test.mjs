@@ -109,6 +109,23 @@ test('list uses last scanned upstream cursor even when the last scanned row was 
   store.dispose()
 })
 
+test('Discuss explains how to recover from missing workspaces and failed settings reads in both languages', () => {
+  const state = { status: 'ready', articleStatus: 'idle', entries: [], categories: [], feeds: [], view: 'unread', configured: true }
+  try {
+    for (const [lang, reason, message] of [
+      ['en', 'workspace-unavailable', /choose another discussion workspace in Miniflux Reader settings/i],
+      ['zh', 'workspace-unavailable', /在 Miniflux 阅读器设置中重新选择讨论工作区/],
+      ['en', 'workspace-settings-failed', /could not read the discussion workspace/i],
+      ['zh', 'workspace-settings-failed', /无法读取讨论工作区/],
+    ]) {
+      I.applyLocale(lang)
+      const pendingHandoff = { reason, kind: 'discuss', prompt: 'article' }
+      const html = renderToStaticMarkup(React.createElement(I.ReaderView, { state: { ...state, pendingHandoff }, actions: {} }))
+      assert.ok(message.test(html), `${lang}: ${reason}`)
+    }
+  } finally { I.applyLocale('en') }
+})
+
 test('empty view omits explanatory small print', () => {
   const state = { status: 'ready', articleStatus: 'idle', entries: [], categories: [], feeds: [], view: 'unread', configured: true }
   const html = renderToStaticMarkup(React.createElement(I.ReaderView, { state, actions: { setView() {}, refresh() {}, setAutoRead() {}, toggleShortcuts() {} } }))

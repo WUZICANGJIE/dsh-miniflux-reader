@@ -2,6 +2,7 @@
 export function createSettingsHost(ctx, current) {
   const ensure = () => { if (!current()) throw new Error('Connection changed') }
   return {
+    workspaces: ctx.workspaces?.list,
     async credential(ref) {
       ensure()
       const result = await ctx.remote.credentials.describe([ref])

@@ -195,6 +195,8 @@
       discussDraftKept: "The new chat already had a draft or attachments, so they were kept and the article context was not added. Nothing was sent; you can copy the context below.",
       discussNoWorkspace: "Choose or create a workspace in DSH, then try Discuss again. Nothing was sent.",
       discussWorkspaceNotReady: "DSH workspaces are still loading. Open a workspace, then try Discuss again. Nothing was sent.",
+      discussWorkspaceUnavailable: "The selected workspace is unavailable. Choose another discussion workspace in Miniflux Reader settings.",
+      discussSettingsFailed: "Could not read the discussion workspace. Check Miniflux Reader settings and try again.",
       discussUnsupported: "This DSH version cannot prepare a discussion draft. You can copy the article context below.",
       discussCancelled: "Discussion was cancelled because the connection, selection or navigation changed. Nothing was sent; check your chat drafts before trying again.",
       summaryTitle: "Summary",
@@ -339,6 +341,8 @@
       discussDraftKept: "\u65B0\u5BF9\u8BDD\u4E2D\u5DF2\u6709\u8349\u7A3F\u6216\u9644\u4EF6\uFF0C\u5DF2\u4FDD\u7559\u4E14\u672A\u52A0\u5165\u6587\u7AE0\u5185\u5BB9\u3002\u672A\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\uFF1B\u4F60\u53EF\u4EE5\u590D\u5236\u4E0B\u65B9\u7684\u5185\u5BB9\u3002",
       discussNoWorkspace: "\u8BF7\u5148\u5728 DSH \u4E2D\u9009\u62E9\u6216\u521B\u5EFA\u5DE5\u4F5C\u533A\uFF0C\u518D\u6B21\u70B9\u51FB\u201C\u8BA8\u8BBA\u201D\u3002\u672A\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\u3002",
       discussWorkspaceNotReady: "DSH \u5DE5\u4F5C\u533A\u4ECD\u5728\u52A0\u8F7D\u3002\u8BF7\u5148\u6253\u5F00\u5DE5\u4F5C\u533A\uFF0C\u518D\u6B21\u70B9\u51FB\u201C\u8BA8\u8BBA\u201D\u3002\u672A\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\u3002",
+      discussWorkspaceUnavailable: "\u6240\u9009\u5DE5\u4F5C\u533A\u4E0D\u53EF\u7528\u3002\u8BF7\u5728 Miniflux \u9605\u8BFB\u5668\u8BBE\u7F6E\u4E2D\u91CD\u65B0\u9009\u62E9\u8BA8\u8BBA\u5DE5\u4F5C\u533A\u3002",
+      discussSettingsFailed: "\u65E0\u6CD5\u8BFB\u53D6\u8BA8\u8BBA\u5DE5\u4F5C\u533A\u3002\u8BF7\u68C0\u67E5 Miniflux \u9605\u8BFB\u5668\u8BBE\u7F6E\u540E\u91CD\u8BD5\u3002",
       discussUnsupported: "\u8FD9\u4E2A DSH \u7248\u672C\u65E0\u6CD5\u51C6\u5907\u8BA8\u8BBA\u8349\u7A3F\u3002\u4F60\u53EF\u4EE5\u590D\u5236\u4E0B\u65B9\u7684\u6587\u7AE0\u5185\u5BB9\u3002",
       discussCancelled: "\u8FDE\u63A5\u3001\u6240\u9009\u6587\u7AE0\u6216\u9875\u9762\u53D1\u751F\u53D8\u5316\uFF0C\u5DF2\u53D6\u6D88\u8BA8\u8BBA\u3002\u672A\u53D1\u9001\u4EFB\u4F55\u5185\u5BB9\uFF1B\u518D\u6B21\u5C1D\u8BD5\u524D\u8BF7\u68C0\u67E5\u5BF9\u8BDD\u8349\u7A3F\u3002",
       summaryTitle: "\u603B\u7ED3",
@@ -4380,7 +4384,7 @@
     function HandoffPrompt({ pending, actions }) {
       const [copy, setCopy] = useState("idle");
       if (!pending) return null;
-      const explain = pending.reason === "insert-unknown" ? L.discussInsertUnknown : pending.reason === "open-failed" ? L.discussOpenFailed : pending.reason === "composer-not-ready" ? L.discussNotReady : pending.reason === "draft-not-empty" ? L.discussDraftKept : pending.reason === "no-workspace" ? L.discussNoWorkspace : pending.reason === "workspace-not-ready" ? L.discussWorkspaceNotReady : pending.reason === "unsupported-host" ? L.discussUnsupported : pending.reason === "cancelled" ? L.discussCancelled : pending.status === "unknown" ? L.handoffUnknown : pending.status === "sent" ? L.handoffSent : pending.warning ? L.handoffMoved : pending.reason === "no-target" || pending.reason === "owner-mismatch" ? L.handoffNoTarget : L.handoffFailed;
+      const explain = pending.reason === "insert-unknown" ? L.discussInsertUnknown : pending.reason === "open-failed" ? L.discussOpenFailed : pending.reason === "composer-not-ready" ? L.discussNotReady : pending.reason === "draft-not-empty" ? L.discussDraftKept : pending.reason === "no-workspace" ? L.discussNoWorkspace : pending.reason === "workspace-not-ready" ? L.discussWorkspaceNotReady : pending.reason === "workspace-unavailable" ? L.discussWorkspaceUnavailable : pending.reason === "workspace-settings-failed" ? L.discussSettingsFailed : pending.reason === "unsupported-host" ? L.discussUnsupported : pending.reason === "cancelled" ? L.discussCancelled : pending.status === "unknown" ? L.handoffUnknown : pending.status === "sent" ? L.handoffSent : pending.warning ? L.handoffMoved : pending.reason === "no-target" || pending.reason === "owner-mismatch" ? L.handoffNoTarget : L.handoffFailed;
       const onCopy = async () => {
         const ok = await actions.copyContext(pending.prompt);
         setCopy(ok ? "copied" : "failed");
@@ -5119,6 +5123,7 @@
   function createAdapter({ current = () => true, fetchImpl = fetch, scope = "", notify, onScopeChange } = {}) {
     let accountScope;
     return {
+      scope,
       async request(path, { method = "GET", body, timeoutMs = 25e3 } = {}) {
         if (!current()) throw new Error("The reader connection changed.");
         if (path === "/reset" && method === "POST") return {};
@@ -5127,8 +5132,8 @@
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const headers = { Accept: "application/json" };
-          const requestedScope = path === "/summary" && scope ? scope : accountScope;
-          if (requestedScope && !["/status", "/configuration"].includes(path)) headers["X-Miniflux-Scope"] = requestedScope;
+          const requestedScope = path === "/configuration" ? scope : path === "/summary" && scope ? scope : accountScope;
+          if (requestedScope && path !== "/status") headers["X-Miniflux-Scope"] = requestedScope;
           if (body !== void 0) headers["Content-Type"] = "application/json";
           const response = await fetchImpl(url, {
             method: method === "PUT" ? "POST" : method,
@@ -5242,7 +5247,13 @@
     if (!selected) throw discussionError("no-workspace", "Choose a workspace in DSH before starting a discussion.");
     return selected;
   }
-  function createDiscuss(ctx, { isScopeCurrent = () => true } = {}) {
+  function pinnedDirectory(workspaces, id) {
+    const list = workspaces.list.getSnapshot();
+    if (list.phase === "ready" && list.state === "idle") return list.items.find((row) => row.workspaceId === id)?.path;
+  }
+  var unavailable = () => discussionError("workspace-unavailable", "Choose another discussion workspace in Miniflux settings.");
+  function createDiscuss(ctx, { api, isScopeCurrent = () => true } = {}) {
+    const scope = api?.scope;
     let pending = false;
     return async function discuss(article, { prompt, isCurrent = () => true, isArticleCurrent = () => true, signal } = {}) {
       if (pending) throw discussionError("busy", "A discussion is already being prepared.");
@@ -5260,12 +5271,42 @@
       pending = true;
       try {
         check();
-        const workspaceId = discussionWorkspace(ctx);
-        const sessionId = await ctx.sessions.create({ workspaceId });
+        if (!scope || scope === "unconfigured") throw discussionError("workspace-settings-failed", "The article account is unavailable.");
+        let accountEpoch;
+        const readWorkspace = async () => {
+          const settings = await api.request("/configuration").catch(() => null);
+          if (settings?.account_scope !== scope || !Number.isSafeInteger(settings.account_epoch) || typeof settings.discussionWorkspaceId !== "string") {
+            throw discussionError("workspace-settings-failed", "Could not verify the discussion workspace.");
+          }
+          accountEpoch ??= settings.account_epoch;
+          if (accountEpoch !== settings.account_epoch) throw discussionError("cancelled", "The article account changed.");
+          return settings.discussionWorkspaceId;
+        };
+        const pinned = await readWorkspace();
+        check();
+        const path = pinned && pinnedDirectory(ctx.workspaces, pinned);
+        const checkTarget = (id = pinned) => {
+          check();
+          if (id !== pinned) throw unavailable();
+          if (pinned && (pinnedDirectory(ctx.workspaces, pinned) !== path || ctx.workspaces.unavailableDirectories.getSnapshot().has(path))) throw unavailable();
+        };
+        if (pinned) {
+          if (!path) throw unavailable();
+          const checked = await ctx.workspaces.checkResources([{ kind: "dir", path }]).catch(() => false);
+          checkTarget();
+          if (!checked) throw unavailable();
+          checkTarget(await readWorkspace());
+        }
+        const workspaceId = pinned || discussionWorkspace(ctx);
+        const sessionId = await ctx.sessions.create({ workspaceId }).catch((error) => {
+          if (pinned && error?.rpcError?.code === "workspace/not-found") throw unavailable();
+          throw error;
+        });
         check();
         reference = ctx.sessions.retain(sessionId, { source: "controllerOperation", signal: navigation });
         const binding = await reference.ready;
-        check();
+        checkTarget();
+        checkTarget(await readWorkspace());
         if (binding !== reference.binding || ctx.sessions.binding(sessionId) !== binding) throw discussionError("open-failed", "The new chat is no longer available.");
         const input = ctx.conversation.input.for(binding.ctx);
         const before = input.state.getSnapshot();
@@ -5312,6 +5353,13 @@
       preparedRef: "Token prepared. Activation was not confirmed. Check the saved settings. Credential reference:",
       destinationUnconfirmed: "Could not confirm the new token. This save stopped before updating the connection settings. Check credential reference",
       legacy: "Using a legacy key file. Enter a token to migrate to DSH credentials.",
+      discussionWorkspaceId: "Discussion workspace",
+      recentWorkspace: "Most recently used workspace",
+      workspaceLoading: "Loading workspaces\u2026",
+      workspaceError: "Could not load workspaces.",
+      defaultWorkspace: "Default workspace",
+      workspaceUnavailable: "Workspace unavailable",
+      reselectWorkspace: "Choose another workspace.",
       summaryMode: "Summary model",
       summaryModel: "Summary model",
       legacySummary: "Summaries still use the previous setting:",
@@ -5378,6 +5426,13 @@
       preparedRef: "\u4EE4\u724C\u5DF2\u5199\u5165\uFF0C\u5C1A\u672A\u786E\u8BA4\u542F\u7528\u3002\u8BF7\u6838\u5BF9\u5DF2\u4FDD\u5B58\u7684\u8BBE\u7F6E\u3002\u51ED\u636E\u540D\u79F0\uFF1A",
       destinationUnconfirmed: "\u65E0\u6CD5\u786E\u8BA4\u65B0\u4EE4\u724C\u5DF2\u5199\u5165\uFF0C\u672C\u6B21\u4FDD\u5B58\u672A\u63D0\u4EA4\u8FDE\u63A5\u8BBE\u7F6E\u3002\u8BF7\u6838\u5BF9\u51ED\u636E\u540D\u79F0\uFF1A",
       legacy: "\u5F53\u524D\u4F7F\u7528\u65E7\u7248\u5BC6\u94A5\u6587\u4EF6\uFF0C\u586B\u5199\u4EE4\u724C\u540E\u8FC1\u79FB\u81F3 DSH \u51ED\u636E\u670D\u52A1\u3002",
+      discussionWorkspaceId: "\u8BA8\u8BBA\u5DE5\u4F5C\u533A",
+      recentWorkspace: "\u8DDF\u968F\u6700\u8FD1\u4F7F\u7528\u7684\u5DE5\u4F5C\u533A",
+      workspaceLoading: "\u6B63\u5728\u52A0\u8F7D\u5DE5\u4F5C\u533A\u2026",
+      workspaceError: "\u65E0\u6CD5\u52A0\u8F7D\u5DE5\u4F5C\u533A\u3002",
+      defaultWorkspace: "\u9ED8\u8BA4\u5DE5\u4F5C\u533A",
+      workspaceUnavailable: "\u5DE5\u4F5C\u533A\u4E0D\u53EF\u7528",
+      reselectWorkspace: "\u8BF7\u91CD\u65B0\u9009\u62E9\u5DE5\u4F5C\u533A\u3002",
       summaryMode: "\u6458\u8981\u6A21\u578B",
       summaryModel: "\u6458\u8981\u6A21\u578B",
       legacySummary: "\u6458\u8981\u4ECD\u6CBF\u7528\u539F\u8BBE\u7F6E\uFF1A",
@@ -5436,13 +5491,14 @@
     }
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(ref);
   }
-  var fields = ["baseUrl", "apiKeyEnv", "summaryMode", "summaryModel"];
+  var fields = ["baseUrl", "apiKeyEnv", "discussionWorkspaceId", "summaryMode", "summaryModel"];
   var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   var changed = (a, b) => fields.filter((field) => !same(a[field], b[field]));
   function settingsValue(value = {}) {
     return {
       baseUrl: value.baseUrl || "",
       apiKeyEnv: value.apiKeyEnv ?? "MINIFLUX_API_KEY",
+      discussionWorkspaceId: value.discussionWorkspaceId ?? "",
       summaryMode: value.summaryMode || "default",
       summaryModel: value.summaryModel ? { provider: value.summaryModel.provider, model: value.summaryModel.model } : null
     };
@@ -5464,9 +5520,129 @@
     const prepareKey = switchConnection || legacy && !!token.trim();
     return { legacy, refEdited, switchConnection, prepareKey };
   }
+  var workspacesReady = (list) => list.phase === "ready" && list.state === "idle";
+  function workspaceOptions(items, L) {
+    const options = [{ id: "", label: L.recentWorkspace }, ...items.map((row) => ({
+      id: row.workspaceId,
+      path: row.path,
+      label: row.title === "default-workspace" ? L.defaultWorkspace : row.title
+    }))];
+    for (const suffix of ["path", "id"]) {
+      const seen = /* @__PURE__ */ new Set(), duplicates = /* @__PURE__ */ new Set();
+      for (const { label } of options) {
+        if (seen.has(label)) duplicates.add(label);
+        seen.add(label);
+      }
+      for (const option of options) {
+        if (option.id && duplicates.has(option.label)) option.label += ` \xB7 ${option[suffix]}`;
+      }
+    }
+    return options;
+  }
   function createSettingsPage(React, P) {
     const h = React.createElement;
     const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useId } = React;
+    function WorkspaceMenu({ options, status, labels: L, value, onChange, disabled, ...attrs }) {
+      const [open, setOpen] = useState(false);
+      useLayoutEffect(() => {
+        if (disabled) setOpen(false);
+      }, [disabled]);
+      const trigger = useRef(null);
+      const selected = options.find((option) => option.id === value);
+      const label = status || selected?.label || L.workspaceUnavailable;
+      const close = () => setOpen(false);
+      const group = useRef(null);
+      const lostFocus = useRef(false);
+      const previousOptions = useRef(options);
+      const rowRef = React.useCallback((node) => () => {
+        if (node === document.activeElement) lostFocus.current = true;
+      }, []);
+      useLayoutEffect(() => {
+        const menu2 = group.current;
+        if (menu2 && (document.activeElement === trigger.current || lostFocus.current && document.activeElement === document.body)) {
+          const row = menu2.querySelector("[aria-checked=true]") || menu2.firstElementChild;
+          row.focus();
+        } else if (menu2?.contains(document.activeElement)) {
+          const index = Array.prototype.indexOf.call(menu2.children, document.activeElement);
+          if (previousOptions.current[index]?.id !== options[index]?.id) {
+            document.activeElement.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          }
+        }
+        previousOptions.current = options;
+        lostFocus.current = false;
+      }, [open, options]);
+      const returnFocus = () => {
+        close();
+        trigger.current?.focus({ preventScroll: true });
+      };
+      const navigate = (event) => {
+        const { key, target, currentTarget } = event;
+        if (key === "Tab" || key === "Escape") {
+          event.stopPropagation();
+          if (key === "Escape") event.preventDefault();
+          returnFocus();
+          return;
+        }
+        const { firstElementChild: first, lastElementChild: last } = currentTarget;
+        const next = key === "Home" ? first : key === "End" ? last : key === "ArrowDown" ? target.nextElementSibling || first : key === "ArrowUp" ? target.previousElementSibling || last : null;
+        if (next) {
+          event.preventDefault();
+          next.focus();
+        }
+      };
+      const choose = (id) => {
+        returnFocus();
+        if (id !== value) onChange(id);
+      };
+      const anchor = h(
+        P.Button,
+        {
+          ...attrs,
+          ref: trigger,
+          type: "button",
+          variant: "outline",
+          disabled,
+          className: "mf-settings-input mf-workspace-trigger",
+          "aria-label": `${L.discussionWorkspaceId}: ${label}`,
+          "aria-haspopup": "menu",
+          "aria-expanded": open,
+          onClick: (event) => {
+            event.currentTarget.focus();
+            setOpen(!open);
+          }
+        },
+        h("span", null, label),
+        P.IconChevronDownOutlineRegular && h(P.IconChevronDownOutlineRegular, { size: 16, "aria-hidden": true })
+      );
+      const menu = h(
+        P.Menu,
+        {
+          anchor,
+          open,
+          onClose: close,
+          portal: true,
+          minWidthFromAnchor: true,
+          maxVisibleRows: 8,
+          autoFocus: false,
+          listClassName: "mf-workspace-menu"
+        },
+        h("div", { ref: group, role: "group", "aria-label": L.discussionWorkspaceId, onKeyDown: navigate }, options.map(({ id, label: label2 }) => h(
+          P.Button,
+          {
+            key: id,
+            ref: rowRef,
+            type: "button",
+            role: "menuitemradio",
+            "aria-checked": id === value,
+            tabIndex: -1,
+            onClick: () => choose(id)
+          },
+          h("span", null, label2),
+          id === value && P.IconCheckOutlineRegular && h(P.IconCheckOutlineRegular, { size: 16, "aria-hidden": true })
+        )))
+      );
+      return h(React.Fragment, null, menu, !status && !selected && h("p", { className: "mf-settings-error", role: "alert" }, L.reselectWorkspace));
+    }
     function Editor({ info, form, api, host, storeCredential, current, memory, labels: L, lang }) {
       const snapshot = useSyncExternalStore((fn) => form.subscribe(fn), () => form.getSnapshot());
       const [editor, setEditor] = useState(() => memory?.get(info.namespace) || {
@@ -5555,7 +5731,10 @@
         "deepseek-api": L.api,
         auxiliary: auxiliaryAvailable ? L.auxiliary : L.auxiliaryUnavailable
       };
-      const display = (value, field2) => field2 === "summaryModel" ? value ? modelName(value) : "\u2014" : field2 === "summaryMode" ? modeLabel[value] : value || "\u2014";
+      const list = useSyncExternalStore((fn) => host.workspaces.subscribe(fn), () => host.workspaces.getSnapshot());
+      const options = React.useMemo(() => workspaceOptions(list.items, L), [list.items, L]);
+      const workspaceStatus = snapshot.status !== "ready" || !snapshot.value ? L.loadError : workspacesReady(list) ? "" : list.state === "error" ? L.workspaceError : L.workspaceLoading;
+      const display = (value, field2) => field2 === "summaryModel" ? value ? modelName(value) : "\u2014" : field2 === "discussionWorkspaceId" ? options.find((option) => option.id === value)?.label || L.workspaceUnavailable : field2 === "summaryMode" ? modeLabel[value] : value || "\u2014";
       const reset = () => {
         const next = form.getSnapshot();
         const value = settingsValue(next.value);
@@ -5602,6 +5781,13 @@
         }
         const { refEdited, switchConnection: switchConnection2, prepareKey: prepareKey2 } = connectionEdits(previous, info, saved);
         const next = { ...previous.draft, baseUrl: previous.draft.baseUrl.trim(), apiKeyEnv: previous.draft.apiKeyEnv.trim() };
+        if (next.discussionWorkspaceId && next.discussionWorkspaceId !== previous.base.discussionWorkspaceId) {
+          const list2 = host.workspaces.getSnapshot();
+          if (!workspacesReady(list2) || !list2.items.some((row) => row.workspaceId === next.discussionWorkspaceId)) {
+            section.current?.querySelector('[data-field="discussionWorkspaceId"]')?.focus();
+            return;
+          }
+        }
         const token = previous.token.trim();
         const invalid = {};
         const connectionEdited = next.baseUrl !== previous.base.baseUrl || next.apiKeyEnv !== previous.base.apiKeyEnv || !!token;
@@ -5823,6 +6009,15 @@
                 prepareKey && h("p", null, L.newRefHelp)
               )
             ),
+            field(L.discussionWorkspaceId, "discussionWorkspaceId", h(WorkspaceMenu, {
+              ...attrs("discussionWorkspaceId"),
+              options,
+              status: workspaceStatus,
+              labels: L,
+              value: editor.draft.discussionWorkspaceId,
+              disabled: !!busy || !writable || !!workspaceStatus,
+              onChange: (discussionWorkspaceId) => edit({ draft: { ...editorRef.current.draft, discussionWorkspaceId } }, "discussionWorkspaceId")
+            })),
             h("p", { role: "status" }, auxiliaryAvailable ? L.primaryHint : L.taskUnavailable),
             migration
           ),
@@ -5923,6 +6118,7 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
       if (!current()) throw new Error("Connection changed");
     };
     return {
+      workspaces: ctx.workspaces?.list,
       async credential(ref) {
         ensure();
         const result = await ctx.remote.credentials.describe([ref]);
@@ -6021,6 +6217,11 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
 .mf-settings .mf-settings-input { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding: 0 10px; background: var(--dsw-alias-bg-layer-1); }
 .mf-settings button, .mf-settings .mf-settings-input { border-radius: var(--dsw-radius-lg, 16px); }
 .mf-settings-input input { box-sizing: border-box; width: 100%; height: 100%; padding-inline: 0; font: inherit; font-size: 14px; line-height: 1.5; }
+.mf-settings .mf-workspace-trigger, .mf-workspace-menu button[role=menuitemradio] { justify-content: space-between; gap: 8px; text-align: start; }
+.mf-workspace-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mf-workspace-trigger svg, .mf-workspace-menu svg { flex: none; }
+.mf-workspace-menu[role=menu] { max-width: min(anchor-size(width), calc(100vw - 24px)); }
+.mf-workspace-menu button[role=menuitemradio] { width: 100%; height: auto; min-height: 34px; padding: 6px 10px; overflow-wrap: anywhere; }
 .mf-settings-input input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
 .mf-settings-input:has(input:disabled) { color: var(--dsw-alias-label-tertiary); opacity: .6; }
 .mf-settings-input:has(input[aria-invalid=true]) { border-color: var(--dsw-alias-state-error-primary); }
@@ -6154,7 +6355,7 @@ ${origin(editor.draft.baseUrl || info.baseUrl)}`
                 setSettingsHint(ctx.locale.getSnapshot().active.startsWith("zh") ? "\u8BF7\u6253\u5F00\u300C\u63D2\u4EF6 \u2192 Miniflux \u9605\u8BFB\u5668 \u2192 \u8BBE\u7F6E\u300D\u3002" : "Open Plugins \u2192 Miniflux Reader \u2192 Settings.");
               }
             }), [current]);
-            const discuss = React.useMemo(() => createDiscuss(ctx, { isScopeCurrent: current }), [current]);
+            const discuss = React.useMemo(() => createDiscuss(ctx, { api: adapter, isScopeCurrent: current }), [adapter, current]);
             const scope = React.useMemo(() => ({ connectionId: `dsh:${generation?.id ?? "disconnected"}:${selectedAccount.epoch}`, profile: selectedAccount.id || "default" }), [generation, selectedAccount]);
             React.useEffect(() => {
               if (!generation) return;

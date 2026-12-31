@@ -20,6 +20,8 @@ Reload DSH Web.
 2. Select **Miniflux** in the sidebar and open an article. Read status and stars sync with Miniflux. Starring requires Miniflux 2.3.2 or later.
 3. Click **Summarize** for a summary, or **Discuss** to open an editable draft in a new chat. Longer articles are clipped to the first 6,000 characters. **You decide when to send it.**
 
+**Discuss** uses the most recently used workspace by default. To pin one, choose an existing **Discussion workspace** in the plugin settings and click **Save and test**. If it becomes unavailable, choose another one. The reader won’t switch workspaces for you.
+
 ## Who sees the article?
 
 Reading alone makes no model calls. **Summarize** sends the article text to your selected model provider. The legacy `deepseek-api` setting sends it directly to the DeepSeek API. DSH stores the token in its credential store.
