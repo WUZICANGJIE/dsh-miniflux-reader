@@ -36,10 +36,41 @@ const forbidden = [
   'http://localhost/a', 'http://localhost./a', 'http://a.localhost/a', 'http://printer/a',
   'http://machine.local/a', 'http://nas.lan/a', 'http://box.internal/a', 'http://box.home.arpa/a',
   '//127.1/a', 'http://%31%32%37.0.0.1/a', 'http://cdn.example.org@127.1/a',
-  'http://127.1\\@cdn.example.org/a'
+  'http://127.1\\@cdn.example.org/a', 'http://127.65535/i', 'http://&#49;&#50;&#55;.1/i',
+  'https://u%73er:pw@cdn.example.org/i', 'https://user&#64;cdn.example.org/i',
+  '&#106;avascript:evil', 'java&#x0a;script:evil', 'https://nas.local./x', 'http://sub.localhost./x'
 ]
 for (const src of forbidden) test(`rejects unsafe image target ${JSON.stringify(src)}`, () => {
   assert.equal(images(`<img src="${src}" alt="blocked">`, 'https://news.example.org/post')[0].src, '')
+})
+
+test('feed <base> tags and encoded scheme strings cannot hijack relative image resolution', () => {
+  const base = 'https://news.example.org/posts/story'
+  assert.equal(images('<base href="http://127.1/"><img src="i.png">', base)[0].src, 'https://news.example.org/posts/i.png')
+  for (const src of ['javascript%3Aevil', 'data%3Aevil', '%zz']) {
+    const safe = images(`<img src="${src}">`, base)[0].src
+    assert.ok(!safe || new URL(safe).origin === 'https://news.example.org', 'encoded scheme must not escape safe public base')
+  }
+})
+
+test('decoded Unicode whitespace (NBSP) preserves same-origin resolution and exact path bytes', () => {
+  const base = 'https://news.example.org/posts/story'
+  assert.equal(
+    images('<img src="&#160;//cdn.example.org/p">', base)[0].src,
+    'https://news.example.org/posts/%C2%A0//cdn.example.org/p'
+  )
+  assert.equal(
+    images('<img src="photo.png&#160;">', base)[0].src,
+    'https://news.example.org/posts/photo.png%C2%A0'
+  )
+  assert.equal(
+    images('<img src="&#160;https://cdn.example.org/p">', base)[0].src,
+    'https://news.example.org/posts/%C2%A0https://cdn.example.org/p'
+  )
+  assert.equal(
+    images('<img src="  https://cdn.example.org/p  ">', base)[0].src,
+    'https://cdn.example.org/p'
+  )
 })
 
 test('safe public literal and absolute images work even without a valid source base; unsafe bases refuse relative images', () => {

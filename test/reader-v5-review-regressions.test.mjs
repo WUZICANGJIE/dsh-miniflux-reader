@@ -20,7 +20,6 @@ test('late search response retains same-account uncertainty and refuses a later 
  await store.setSearch('beta')
  lib.fixture.flush(); await old
  const outcome=await store.setRead(106,true)
- console.log('late-search evidence',JSON.stringify({search:store.getState().search,uncertain:store.getState().entries[0].uncertain,outcome:outcome.status,writes:writeCalls(lib.fixture).length}))
  assert.equal(outcome.status,'uncertain'); assert.equal(writeCalls(lib.fixture).length,0)
  } finally {store.dispose()}
 })
@@ -36,7 +35,6 @@ for (const aba of [false, true]) test(`mounted unapplied search draft does not f
  if (aba) await settle(()=>host.state.connectionId.set(null))
  await settle(()=>wait(450))
  const queries=lib.fixture.calls.filter(c=>c.bare==='/entries').map(c=>new URLSearchParams(c.query).get('search'))
- console.log('scope-search evidence',JSON.stringify({input:mounted.$('[data-control="search"]').value,queries}))
  assert.equal(queries.at(-1),null); assert.equal(mounted.$('[data-control="search"]').value,'')
  } finally {await mounted.unmount();harness.cleanup();resetFixture()}
 })
@@ -47,7 +45,7 @@ test('late append search response retains uncertainty after a new search',async(
  lib.fixture.on('/entries',q=>q.get('before_entry_id') ? deferred({search:'alpha',total:1,entries:[data.summary(106,{uncertain:true})]}) : {search:q.get('search'),total:1,entries:[data.summary(106)]})
  const old=store.loadMore();await store.setSearch('beta');lib.fixture.flush();await old;
  assert.equal(store.getState().search,'beta');assert.equal(store.getState().status,'ready');
- const outcome=await store.setRead(106,true);console.log('late-append evidence',JSON.stringify({outcome:outcome.status,writes:writeCalls(lib.fixture).length}));assert.equal(outcome.status,'uncertain')
+ const outcome=await store.setRead(106,true);assert.equal(outcome.status,'uncertain')
  }finally{store.dispose()}
 })
 

@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { internals } from './fixtures/reader.mjs'
 import { createLibrary } from './fixtures/library.mjs'
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 const QUIET = 1700 // just past COUNTS_REFRESH_DELAY
 
 async function setup() {
@@ -28,45 +28,52 @@ async function setup() {
   return { library, store, countReads, setUnread: n => { unread = n }, setFail: v => { failCounts = v } }
 }
 
-test('read writes re-read counts once, after they go quiet', async () => {
+test('read writes re-read counts once, after they go quiet', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { store, countReads, setUnread } = await setup()
   assert.equal(countReads(), 1)
   setUnread(3)
   await store.setRead(100, true)
   await store.setRead(99, true)
-  await wait(200)
+  t.mock.timers.tick(200)
+  await flush()
   assert.equal(countReads(), 1, 'counts re-read before the writes went quiet')
-  await wait(QUIET)
+  t.mock.timers.tick(QUIET)
+  await flush()
   assert.equal(countReads(), 2, 'two quick writes coalesce into one re-read')
   assert.equal(store.getState().categories[0].unread_count, 3)
   store.dispose()
 })
 
-test('star writes do not re-read counts; Refresh does', async () => {
+test('star writes do not re-read counts; Refresh does', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { store, countReads, setUnread } = await setup()
   await store.setStarred(100, true)
-  await wait(QUIET)
+  t.mock.timers.tick(QUIET)
+  await flush()
   assert.equal(countReads(), 1)
   setUnread(4)
   await store.refresh()
-  await wait(20)
+  await flush()
   assert.equal(countReads(), 2)
   assert.equal(store.getState().categories[0].unread_count, 4)
   store.dispose()
 })
 
-test('a failed re-read keeps the shown counts; dispose cancels a pending re-read', async () => {
+test('a failed re-read keeps the shown counts; dispose cancels a pending re-read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { store, countReads, setFail } = await setup()
   setFail(true)
   await store.refresh()
-  await wait(20)
+  await flush()
   assert.equal(countReads(), 2)
   assert.equal(store.getState().categories.length, 1, 'a failed re-read blanked the sidebar')
   assert.equal(store.getState().feeds.length, 2)
   setFail(false)
   await store.setRead(100, true)
   store.dispose()
-  await wait(QUIET)
+  t.mock.timers.tick(QUIET)
+  await flush()
   assert.equal(countReads(), 2, 'a disposed store re-read counts')
 })
 
@@ -83,7 +90,7 @@ test('a feed-counter failure retains the last feed counts, including hidden-feed
     assert.equal(internals.totalUnreadOf(store.getState().categories, before), 3)
     library.fixture.on('/feeds', () => { throw new Error('Synthetic counter failure') })
     await store.refresh()
-    await wait(20)
+    await flush()
     assert.deepEqual(store.getState().feeds, before)
     assert.equal(internals.totalUnreadOf(store.getState().categories, store.getState().feeds), 3)
   } finally { store.dispose() }

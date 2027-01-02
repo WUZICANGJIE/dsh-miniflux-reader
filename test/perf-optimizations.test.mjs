@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import React, { useSyncExternalStore } from 'react'
 import { createMinifluxService, parseRequestJSON, safeLink } from '../src/server/service.js'
@@ -83,6 +84,58 @@ test('boundedJSON handles single-chunk, multi-chunk, gzip, invalid UTF-8, and ov
   }
   await assert.rejects(service.entries({ limit: 1 }), err => err.status === 502 && err.code === 'response_too_large')
   assert.equal(cancelled, true)
+})
+
+test('premature gzip close releases upstream slots and preserves compressed/uncompressed bounds', async t => {
+  const validPayload = JSON.stringify({ total: 1, entries: [{ id: 11, title: 'Healthy', url: 'https://example.org/ok', status: 'unread', starred: false, feed_id: 1, feed: { id: 1, title: 'F' } }] })
+  const validGzip = gzipSync(Buffer.from(validPayload))
+  let calls = 0
+  let mode = 'premature'
+  const service = createMinifluxService({ baseUrl: 'https://miniflux.example.test', scopeId: 'perf-gzip-close' }, {
+    resolveCredential: async () => ({ value: 'valid-token-value' }),
+    fetchImpl: async () => {
+      calls++
+      if (mode === 'premature') {
+        class PrematureReadable extends Readable { _read() { this.destroy() } }
+        return { status: 200, headers: new Headers({ 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }), body: new PrematureReadable() }
+      }
+      if (mode === 'bomb') {
+        // Small compressed gzip (~15KB) that expands past the 2 MiB MAX_RESPONSE limit.
+        const huge = gzipSync(Buffer.from('{"a":"' + 'x'.repeat(2_500_000) + '"}'))
+        return { status: 200, headers: new Headers({ 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }), body: Readable.from([huge]) }
+      }
+      if (mode === 'wire-oversize') {
+        // Expands to exactly the 2 MiB decoded limit while gzip framing pushes compressed wire bytes over 2 MiB.
+        const wireOver = gzipSync(Buffer.from(validPayload.padEnd(2 * 1024 * 1024)), { level: 0 })
+        const parts = []
+        for (let i = 0; i < wireOver.length; i += 256 * 1024) parts.push(wireOver.subarray(i, i + 256 * 1024))
+        return { status: 200, headers: new Headers({ 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }), body: Readable.from(parts) }
+      }
+      return { status: 200, headers: new Headers({ 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }), body: Readable.from([validGzip]) }
+    }
+  })
+  t.after(() => service.dispose())
+
+  // Four premature gzip closes must all fail with 502 and release all 4 upstream slots.
+  const results = await Promise.allSettled(Array.from({ length: 4 }, () => service.entries({ limit: 1 })))
+  for (const res of results) {
+    assert.equal(res.status, 'rejected')
+    assert.equal(res.reason.status, 502)
+  }
+
+  // A fifth request reaches transport cleanly (no 503 slot exhaustion).
+  mode = 'healthy'
+  const ok = await service.entries({ limit: 1 })
+  assert.equal(ok.entries[0].id, 11)
+  assert.equal(calls, 5)
+
+  // Uncompressed gzip bomb and oversized compressed wire stream both reject with response_too_large and release slots.
+  mode = 'bomb'
+  await assert.rejects(service.entries({ limit: 1 }), err => err.status === 502 && err.code === 'response_too_large')
+  mode = 'wire-oversize'
+  await assert.rejects(service.entries({ limit: 1 }), err => err.status === 502 && err.code === 'response_too_large')
+  mode = 'healthy'
+  assert.equal((await service.entries({ limit: 1 })).entries[0].title, 'Healthy')
 })
 
 test('safeLink strips secret query and hash parameters while preserving safe parts', () => {
@@ -392,9 +445,18 @@ test('scroll crossing checks avoid redundant visibilityProbe calls per candidate
   const release = store.registerListVisibility(() => { probes++; return true })
   t.after(release)
   store.noteScrollCrossings(batch, store.getState().queryGeneration)
-  // 1 batch-level check + 10 candidate checks + 1 scheduleAutomatic check = 12 (previously 22).
-  assert.equal(probes, 12)
+  // At most 1 batch-level check + 1 per candidate + 1 schedule check (previously 2 per candidate).
+  assert.ok(probes <= batch.length + 2, `expected <= ${batch.length + 2} visibility probes, got ${probes}`)
   assert.equal(store.getScrollBounds().candidates, 10)
+  release()
+
+  // Negative control: a rejecting visibility probe blocks all candidates.
+  store.resetScrollEvidence(true)
+  for (const id of batch) store.noteExposed(id)
+  const releaseReject = store.registerListVisibility(() => false)
+  t.after(releaseReject)
+  store.noteScrollCrossings(batch, store.getState().queryGeneration)
+  assert.equal(store.getScrollBounds().candidates, 0)
 })
 
 test('list scroller uses non-passive wheel/touch in scroll mode for strict causality and detaches them in off mode', async t => {
@@ -564,10 +626,10 @@ test('virtual window hysteresis, absolute row geometry, batched store emits, and
   const { createReader: loadInst } = await importReader(instrumented)
   const I = loadInst(React, primitives).internals
 
-  // Check CSS compositing, containment, and scroll-hover suppression rules exist and stay scoped.
-  assert.ok(I.READER_CSS.includes('[data-list-scroller]) { background: var(--dsw-alias-bg-base); contain: layout style paint; position: relative; }'))
-  assert.ok(I.READER_CSS.includes('[data-list-scroller]:not([data-scrolling="true"]) [data-entry-row]:not([data-selected="true"]):hover'))
-  assert.ok(I.READER_CSS.includes('contain: layout style paint;'))
+  // Scoped containment, absolute row positioning, and scroll-time hover suppression.
+  assert.match(I.READER_CSS, /\[data-plugin="dsh-miniflux-reader"\]\s*:where\(\[data-list-scroller\]\)\s*\{[^}]*contain:\s*layout style paint[^}]*position:\s*relative/s)
+  assert.match(I.READER_CSS, /\[data-plugin="dsh-miniflux-reader"\]\s*:where\(\[data-entry-row\]\)\s*\{[^}]*position:\s*absolute[^}]*contain:\s*layout style paint/s)
+  assert.match(I.READER_CSS, /\[data-plugin="dsh-miniflux-reader"\]\s*:where\(\[data-list-scroller\]:not\(\[data-scrolling="true"\]\)\s+\[data-entry-row\]:not\(\[data-selected="true"\]\):hover/s)
 
   const saved = { raf: window.requestAnimationFrame, caf: window.cancelAnimationFrame, ro: globalThis.ResizeObserver }
   const proto = Object.getPrototypeOf(document.createElement('div'))

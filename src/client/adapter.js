@@ -1,21 +1,23 @@
 const ROOT = 'api/miniflux-reader'
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 let utf8Decoder
-const ROUTES = {
+const ROUTES = Object.assign(Object.create(null), {
   '/status': ['status', 'GET'], '/categories': ['categories', 'GET'], '/feeds': ['feeds', 'GET'],
   '/configuration': ['configuration', 'GET'], '/connection-check': ['connection-check', 'GET'],
   '/entries': ['entries', 'GET'], '/entries/status': ['status-write', 'PUT'],
   '/entries/mark-all-read': ['mark-all-read', 'PUT'], '/summary': ['summary', 'POST']
-}
+})
 const ARTICLE_ROUTE_RE = /^\/entries\/([1-9]\d*)(\/starred)?$/
 
 export function routeFor(path, method = 'GET') {
   const source = new URL(path, 'https://reader.invalid')
   let route = ROUTES[source.pathname]
-  const article = ARTICLE_ROUTE_RE.exec(source.pathname)
-  if (article) {
-    route = [article[2] ? 'starred' : 'entry', article[2] ? 'PUT' : 'GET']
-    source.searchParams.set('id', article[1])
+  if (!route) {
+    const article = ARTICLE_ROUTE_RE.exec(source.pathname)
+    if (article) {
+      route = [article[2] ? 'starred' : 'entry', article[2] ? 'PUT' : 'GET']
+      source.searchParams.set('id', article[1])
+    }
   }
   if (source.origin !== 'https://reader.invalid' || !route || route[1] !== method) throw new Error('Unsupported reader request.')
   return `${ROOT}/${route[0]}${source.search}`

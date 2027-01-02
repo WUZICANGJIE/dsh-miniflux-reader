@@ -65,14 +65,19 @@ test('store preserves uncertain flag and refuses queued manual writes without se
   assert.equal(l.writes.length,1)
 })
 
-test('page-turn auto-read excludes quarantined rows but still marks other seen rows',async()=>{
+test('scroll auto-read excludes quarantined rows but still marks other seen rows',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
   const l=createLibrary({count:60,newest:1000})
   const rest=async(path,opts)=>{
     const b=await l.rest(path,opts)
     if(Array.isArray(b.entries))b.entries=b.entries.map(e=>({...e,uncertain:e.id===1000}))
     return b
   }
-  const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'page-turn',isVisible:()=>true})
-  await s.init();s.noteExposed(1000);s.noteExposed(999);await s.nextPage();await settleUntil(()=>l.writes.length===1)
+  const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'scroll',isVisible:()=>true})
+  await s.init();s.resetScrollEvidence(true);s.noteExposed(1000);s.noteExposed(999)
+  s.noteScrollCrossings([1000,999],s.getState().queryGeneration)
+  t.mock.timers.tick(200)
+  for(let i=0;i<20;i++)await Promise.resolve()
   assert.deepEqual(l.writes[0].body.entry_ids,[999])
+  s.dispose()
 })

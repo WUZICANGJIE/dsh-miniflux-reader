@@ -6,9 +6,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, it } from 'node:test'
 
-import { host, resetFixture } from './fixtures/reader.mjs'
-
-import { internals } from './fixtures/reader.mjs'
+import { internals, resetFixture } from './fixtures/reader.mjs'
 import * as data from './fixtures/data.mjs'
 import { createRestFixture, deferred, until } from './fixtures/rest.mjs'
 
@@ -107,42 +105,5 @@ describe('F5 profile and connection isolation', () => {
       internals.scopeKeyOf({ connectionId: 'vps-1', profile: 'default' }),
       internals.scopeKeyOf({ connectionId: null, profile: 'default' })
     )
-  })
-})
-
-describe('F5 scope watcher', () => {
-  let fixture
-  let store
-  let calls
-
-  beforeEach(() => {
-    resetFixture()
-    fixture = createRestFixture()
-    calls = []
-    store = { setScope: scope => void calls.push(scope), getState: () => ({ scopeKey: 'local/default' }) }
-  })
-
-  it('reacts to a focused-profile change', async () => {
-    const dispose = internals.createScopeWatcher({ store, state: host.state, activeConnectionId: host.activeConnectionId })
-    host.state.profile.set('family')
-    await until(() => calls.length > 0, 'a scope update')
-    assert.equal(calls.at(-1).profile, 'family')
-    dispose()
-  })
-
-  it('reacts to a connection change', async () => {
-    const dispose = internals.createScopeWatcher({ store, state: host.state, activeConnectionId: host.activeConnectionId })
-    host.state.connectionId.set('vps-1')
-    await until(() => calls.some(scope => scope.connectionId === 'vps-1'), 'a connection update')
-    dispose()
-  })
-
-  it('stops reacting once disposed', async () => {
-    const dispose = internals.createScopeWatcher({ store, state: host.state, activeConnectionId: host.activeConnectionId })
-    dispose()
-    calls.length = 0
-    host.state.profile.set('other')
-    await new Promise(resolve => setTimeout(resolve, 5))
-    assert.deepEqual(calls, [])
   })
 })

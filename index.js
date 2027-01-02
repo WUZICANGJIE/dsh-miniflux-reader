@@ -23,6 +23,8 @@ export const Config = z.object({
 })
 const MAX_BODY = 4096
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
+const JSON_CT_RE = /^application\/json(?:\s*;|$)/i
+const JSON_HEADERS = Object.freeze({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
 
 // Writes can return a failed verification or an uncertain PUT even on HTTP 200.
 function warnWrite(purpose, result) {
@@ -32,7 +34,7 @@ function warnWrite(purpose, result) {
 }
 
 function json(value, status = 200) {
-  return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+  return new Response(JSON.stringify(value), { status, headers: JSON_HEADERS })
 }
 
 async function readBody(request, limit = MAX_BODY) {
@@ -78,10 +80,10 @@ export function makeRoutes(service) {
     path: `/api/miniflux-reader/${suffix}`, methods: [method], requestBody: method === 'GET' ? 'buffered' : 'streaming',
     async fetch(request) {
       try {
-        if (method === 'POST' && !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) {
+        if (method === 'POST' && !JSON_CT_RE.test(request.headers.get('content-type') || '')) {
           return json({ detail: 'Nothing was changed. Content-Type must be application/json.', outcome: 'not_applied' }, 415)
         }
-        const query = Object.fromEntries(new URL(request.url).searchParams)
+        const query = request.url.indexOf('?') === -1 ? {} : Object.fromEntries(new URL(request.url).searchParams)
         const body = method === 'POST' ? await readBody(request, suffix === 'summary' ? 64 * 1024 : MAX_BODY) : undefined
         const options = { signal: request.signal, accountScope: request.headers.get('x-miniflux-scope') }
         // Summary owns admission, dispatch and result checks across model preparation.

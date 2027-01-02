@@ -10,10 +10,16 @@ import { test } from 'node:test'
 import { internals } from './fixtures/reader.mjs'
 import { createLibrary } from './fixtures/library.mjs'
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const advance = async (t, ms) => {
+  for (let elapsed = 0; elapsed < ms; elapsed += 100) {
+    t.mock.timers.tick(Math.min(100, ms - elapsed))
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+  }
+}
 const busy = () => Object.assign(new Error('busy'), { status: 503, body: { detail: 'Nothing was changed. The Miniflux reader is busy; try again shortly.' } })
 
-test('a busy-refused automatic batch is retried once and applied', async () => {
+test('a busy-refused automatic batch is retried once and applied', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const library = createLibrary({ count: 5, newest: 100 })
   const puts = []
   let refuse = true
@@ -30,17 +36,18 @@ test('a busy-refused automatic batch is retried once and applied', async () => {
   store.resetScrollEvidence(true)
   for (const id of [100, 99]) store.noteExposed(id)
   store.noteScrollCrossings([100, 99], store.getState().queryGeneration)
-  await wait(300)
+  await advance(t, 300)
   assert.deepEqual(puts, [[100, 99]])
   assert.equal(store.getState().entries.find(e => e.id === 100).uncertain, undefined)
-  await wait(1700)
+  await advance(t, 1700)
   assert.deepEqual(puts, [[100, 99], [100, 99]], 'the refused batch was retried')
   assert.equal(store.getState().entries.find(e => e.id === 100).status, 'read')
   assert.equal(store.getState().writeErrors[100], undefined)
   store.dispose()
 })
 
-test('a persistently refused batch is retried only once; a reset cancels the retry', async () => {
+test('a persistently refused batch is retried only once; a reset cancels the retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   for (const reset of [false, true]) {
     const library = createLibrary({ count: 5, newest: 100 })
     const puts = []
@@ -54,9 +61,9 @@ test('a persistently refused batch is retried only once; a reset cancels the ret
     store.resetScrollEvidence(true)
     store.noteExposed(100)
     store.noteScrollCrossings([100], store.getState().queryGeneration)
-    await wait(300)
+    await advance(t, 300)
     if (reset) store.resetScrollEvidence(true)
-    await wait(3800)
+    await advance(t, 3800)
     assert.equal(puts.length, reset ? 1 : 2, reset ? 'a reset kept the stale retry' : 'retried more than once')
     store.dispose()
   }

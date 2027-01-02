@@ -69,14 +69,14 @@ describe('F-R10 clearing the scope', () => {
     assert.equal(query.get('category_id'), null)
   })
 
-  it('clearing the scope returns to the first page', async () => {
+  it('clearing the scope returns to the newest page without a cursor', async () => {
     await store.selectCategory(22)
-    await store.nextPage()
-    assert.equal(store.getState().pageIndex, 1)
-    assert.notEqual(store.getState().cursor, null)
+    fixture.on('/entries', q => q.get('before_entry_id') ? data.page([99, 98], 100) : data.page([101, 102], 120))
+    await store.loadMore()
+    assert.equal(store.getState().entries.length, 4)
+    assert.equal(lastQuery().get('before_entry_id'), '102')
     await store.clearScope()
-    assert.equal(store.getState().pageIndex, 0)
-    assert.equal(store.getState().cursor, null)
+    assert.equal(store.getState().entries.length, 2)
     assert.equal(lastQuery().get('before_entry_id'), null)
   })
 

@@ -1,6 +1,6 @@
 /** Adapted from Hermes Miniflux Reader 082e2533 (MIT); same reader-state regression. */
 import assert from 'node:assert/strict'
-import { test, afterEach } from 'node:test'
+import { test, afterEach, mock } from 'node:test'
 import { jsx } from 'react/jsx-runtime'
 import { Profiler, useSyncExternalStore } from 'react'
 import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
@@ -54,13 +54,14 @@ function transport(n) {
 const event = (type, props = {}, target = root) => { const e = new FakeEvent(type); Object.assign(e, props); target.dispatchEvent(e); return e }
 const tick = () => settle(() => { const batch = [...frames.values()]; frames.clear(); for (const cb of batch) cb(0) })
 const ticks = async (n = 20) => { for (let i = 0; i < n; i++) await tick() }
-const delay = () => settle(() => new Promise(r => setTimeout(r, 180)))
+const delay = (ms = 180) => settle(async () => { mock.timers.tick(ms); for (let i = 0; i < 10; i++) await Promise.resolve() })
 const ids = () => io.records.filter(x => x.method === 'PUT' && x.path === '/entries/status').flatMap(x => x.body.entry_ids)
 const wheel = (deltaY, props = {}) => settle(() => event('wheel', { deltaY, deltaMode: 0, ...props }))
 const profile = async (n = 20) => { const out = []; for (let i = 0; i < n; i++) { await tick(); out.push(root.scrollTop) } return out }
 const program = async top => { await settle(() => { root.scrollTop = top; event('scroll') }); await ticks(2) }
-async function setup({ reduced = false } = {}) {
-  h = 352; setVisibility('visible'); io = transport(200)
+async function setup({ reduced = false, height = 352 } = {}) {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  h = height; setVisibility('visible'); io = transport(200)
   if (reduced) window.matchMedia = query => ({ media: query, matches: query.includes('reduce') })
   else delete window.matchMedia
   store = createReaderStore({ rest: io.rest, scope: () => ({ profile: 'A' }), isVisible: () => document.visibilityState === 'visible' })
@@ -78,7 +79,7 @@ async function setup({ reduced = false } = {}) {
     writes: () => io.records.filter(x => x.method === 'PUT').map(x => x.body) }
 }
 listMotionContract(setup)
-afterEach(async () => { if (ui) await ui.unmount(); store?.dispose(); ui = null; root = null; frames.clear(); delete window.matchMedia })
+afterEach(async () => { if (ui) await ui.unmount(); store?.dispose(); ui = null; root = null; frames.clear(); delete window.matchMedia; mock.timers.reset() })
 
 // ---------------------------------------------------------------- wheel
 // The list scrolls like the sidebar and the article: the browser owns wheel motion in both
@@ -194,7 +195,7 @@ test('programmatic jump during a native smooth scroll explains nothing beyond th
 test('the wheel explanation expires: a later programmatic move is unknown motion', async () => {
   await setup()
   await wheel(176) // trusted, but the browser scrolled nothing (e.g. it chained elsewhere)
-  await settle(() => new Promise(r => setTimeout(r, 650)))
+  await delay(650)
   await program(176); await delay()
   assert.deepEqual(ids(), [])
 })
@@ -312,29 +313,45 @@ test('gesture listeners are local and removed on release and unmount', async () 
   assert.equal(gesture(), 0, 'unmount leaked gesture listeners')
 })
 
-// ---------------------------------------------------------------- characterization (fake DOM counters)
-test('characterize per-frame work during a native smooth 264px wheel scroll (fake-DOM counters, not timings)', async () => {
+test('same-direction continuous mouse notches record actually visible intermediate rows before crossing', async () => {
+  await setup({ height: 722 })
+  const n = native()
+  for (let i = 0; i < 8; i++) {
+    await n.wheel(120, { wheelDeltaY: -120 })
+    await ticks(6)
+  }
+  await ticks(); await delay()
+  assert.equal(root.scrollTop, 960)
+  assert.deepEqual(ids(), [10000, 9999, 9998, 9997, 9996, 9995, 9994, 9993, 9992, 9991],
+    'continuously visible 9992/9991 missed solely because repeated smooth input never rested')
+})
+
+test('zero-movement touch lifecycle stays uncancelled for native tap activation', async () => {
+  await setup()
+  const start = event('touchstart', { touches: [{ clientY: 300 }] })
+  const end = event('touchend', { touches: [] })
+  await ticks(); await delay()
+  assert.equal(start.defaultPrevented, false)
+  assert.equal(end.defaultPrevented, false)
+  assert.equal(root.scrollTop, 0)
+  assert.deepEqual(ids(), [])
+  await program(88); await delay()
+  assert.deepEqual(ids(), [])
+})
+
+test('per-frame work during a native smooth 264px wheel scroll stays within scan and commit budgets', async () => {
   await setup()
   // Auto-read off isolates the scroll path from the store's own visibility probes.
   await settle(() => store.setAutoRead('off')); await ticks(4)
-  let depth = 0
-  for (let node = root; node; node = node.parentElement) depth++
   let scrollerRects = 0
   const own = root.getBoundingClientRect.bind(root)
   root.getBoundingClientRect = () => { scrollerRects++; return own() }
   await native().wheel(264)
   Object.assign(counters, { rowRects: 0, style: 0, query: 0 }); commits = 0; scrollerRects = 0
   let n = 0
-  const trace = []
-  while (root.scrollTop !== 264 && n < 30) { await tick(); n++; trace.push([Math.round(root.scrollTop), commits]) }
+  while (root.scrollTop !== 264 && n < 30) { await tick(); n++ }
   await ticks(3)
-  trace.push(['after', commits])
-  console.log('WHEEL_COMMIT_TRACE', JSON.stringify(trace), JSON.stringify(phases.slice(-commits)))
-  const rows = ui.$$('[data-entry-row]').length
-  console.log('WHEEL_FRAME_WORK', JSON.stringify({ frames: n, rows, depth, scrollerRects, ...counters, reactCommits: commits }))
-  // 264px spans three 88px row-bucket changes: re-render per bucket, not per frame.
   assert.ok(commits <= 4, 'React committed ' + commits + ' times for ' + n + ' frames')
-  // One visibility walk per animation frame (plus one per bucket re-render sample), not two.
   assert.ok(scrollerRects <= n + commits + 1, 'scroller rect reads ' + scrollerRects + ' for ' + n + ' frames')
   assert.equal(counters.rowRects, 0, 'Auto-read off still measured individual rows')
   assert.ok(counters.query <= n + commits + 1, 'row scans ' + counters.query)

@@ -9,19 +9,11 @@ import {
   crossedRowIds, exposureClip, rowIsExposed, scrollbarExplains
 } from './list-motion.js'
 
-export function createReader(React, P) {
-const { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
-const jsx = (type, props, key) => React.createElement(type, key === undefined ? props : { ...props, key })
-const jsxs = jsx
-const { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator } = createUI(React, P)
 const PLUGIN_ID = 'dsh-miniflux-reader'
 
-/** UI labels, in one place. English here; `applyLocale` swaps in the Chinese set below when
- *  the app's UI language is Chinese. Messages from the backend (its `detail` sentences) and the
- *  model prompt built for Summarize/Discuss stay as they are. */
-const L = {
-  title: 'Miniflux Reader',
-  nav: 'Miniflux',
+/** English UI labels. `applyLocale` swaps in `ZH` when the host's UI language is Chinese.
+ *  Backend `detail` messages and Summarize/Discuss prompts stay as they are. */
+const EN = Object.freeze({
   unread: 'Unread',
   starred: 'Starred',
   all: 'All',
@@ -53,22 +45,9 @@ const L = {
   writeBusy: 'Too many changes are waiting; try again in a moment.',
   writeCapacity: 'Changes paused: uncertainty capacity reached. They resume 10 minutes after the last uncertain outcome.',
   autoRead: 'Auto-read',
-  autoReadOff: 'Off',
-  autoReadPageTurn: 'On page turn',
-  autoReadScroll: 'On scroll past top',
   articles: 'articles',
-  prev: 'Previous',
-  next: 'Next',
-  handoffNoTarget:
-    'No unique default-profile route for this Miniflux source could be verified. Nothing was sent. You can copy the article context manually.',
   handoffFailed:
     'The new chat could not be prepared. No article prompt was sent. You can copy the context manually.',
-  handoffMoved:
-    'The chat changed while the article context was being added. Please check your composer before sending; the context is below if you need it.',
-  handoffAnnounce: 'Miniflux Reader could not prepare a new chat. Open Miniflux for details.',
-  handoffUnknown: 'Sending outcome unknown; check the new chat. Do not resend the article prompt.',
-  handoffSent: 'Article prompt sent, but the new chat could not be opened. Reopen it below; do not resend.',
-  openNewChat: 'Open new chat',
   copyContext: 'Copy context',
   discussOpenFailed: 'The new chat could not be opened. Nothing was sent; you can copy the article context below.',
   discussInsertUnknown: 'Adding the article context to the new chat was not confirmed. Nothing was sent; check your chat drafts before trying again.',
@@ -149,14 +128,11 @@ const L = {
   noProgressAppend: 'No cursor progress. Retry or reload from newest.',
   intentLimit: 'Automatic read paused: manual intent limit reached. Older explicit unread choices are retained.',
   backlogFull: 'Automatic read backlog full. Some crossings were not marked; use article actions if needed.',
-  notifyUnknown: 'Sending outcome unknown; check the new chat. Do not resend.',
-  notifySent: 'Article sent; reopen the new chat to check it.',
   imagePlaceholder: alt => (alt ? '[Image: ' + alt + ']' : '[Image]'),
   untitled: '(untitled)',
   articleLabel: 'Article',
   loadMore: 'Load more',
   retryLoadMore: 'Retry load more',
-  endOfStream: 'End of current stream',
   loadedCount: (loaded, more) => loaded.toLocaleString('en-US') + ' loaded' + (more > 0 ? ' · ' + more.toLocaleString('en-US') + ' more' : ''),
   historyDiscarded: 'Older loaded history was discarded.',
   reloadNewest: 'Reload from newest',
@@ -164,17 +140,11 @@ const L = {
   justNow: 'just now',
   minutesAgo: minutes => minutes + ' min ago',
   hoursAgo: hours => hours + ' h ago',
-  yesterday: 'Yesterday',
-  pluginDescription:
-    'Read your Miniflux feeds in DSH. Clicking unread articles marks them read; manual read/unread and star controls, optional auto-read on scroll past top. Never calls a model on its own.'
-}
-
-const EN = Object.freeze({ ...L })
+  yesterday: 'Yesterday'
+})
 
 /** Simplified Chinese. Same keys and value types as the English set (tests check both). */
 const ZH = Object.freeze({
-  title: 'Miniflux 阅读器',
-  nav: 'Miniflux',
   unread: '未读',
   starred: '星标',
   all: '全部',
@@ -206,19 +176,8 @@ const ZH = Object.freeze({
   writeBusy: '等待中的更改太多，请稍后再试。',
   writeCapacity: '更改已暂停：结果不确定的更改已达上限。最后一次不确定结果的 10 分钟后恢复。',
   autoRead: '自动已读',
-  autoReadOff: '关闭',
-  autoReadPageTurn: '翻页时',
-  autoReadScroll: '滚过顶部时',
   articles: '文章',
-  prev: '上一页',
-  next: '下一页',
-  handoffNoTarget: '无法确认这个 Miniflux 来源唯一的默认配置路由，未发送任何内容。你可以手动复制文章内容。',
   handoffFailed: '无法准备新对话，未发送文章内容。你可以手动复制内容。',
-  handoffMoved: '添加文章内容时对话发生了变化。发送前请检查输入框；如有需要，内容在下方。',
-  handoffAnnounce: 'Miniflux 阅读器无法准备新对话。打开 Miniflux 查看详情。',
-  handoffUnknown: '发送结果未知，请检查新对话。不要重复发送文章内容。',
-  handoffSent: '文章内容已发送，但无法打开新对话。请在下方重新打开；不要重复发送。',
-  openNewChat: '打开新对话',
   copyContext: '复制内容',
   discussOpenFailed: '无法打开新对话。未发送任何内容；你可以复制下方的文章内容。',
   discussInsertUnknown: '未能确认文章内容是否已加入新对话。未发送任何内容；再次尝试前请检查对话草稿。',
@@ -299,14 +258,11 @@ const ZH = Object.freeze({
   noProgressAppend: '列表没有前进。请重试，或从最新重新加载。',
   intentLimit: '自动已读已暂停：手动操作记录已达上限。之前明确标为未读的选择仍然保留。',
   backlogFull: '自动已读队列已满，部分滚过的文章没有被标记；如有需要请使用文章操作。',
-  notifyUnknown: '发送结果未知，请检查新对话。不要重复发送。',
-  notifySent: '文章已发送；请重新打开新对话查看。',
   imagePlaceholder: alt => (alt ? '[图片：' + alt + ']' : '[图片]'),
   untitled: '（无标题）',
   articleLabel: '文章',
   loadMore: '加载更多',
   retryLoadMore: '重试加载更多',
-  endOfStream: '已到当前列表末尾',
   loadedCount: (loaded, more) => '已加载 ' + loaded.toLocaleString('zh-CN') + ' 篇' + (more > 0 ? ' · 还有 ' + more.toLocaleString('zh-CN') + ' 篇' : ''),
   historyDiscarded: '较早加载的历史已被丢弃。',
   reloadNewest: '从最新重新加载',
@@ -314,8 +270,7 @@ const ZH = Object.freeze({
   justNow: '刚刚',
   minutesAgo: minutes => minutes + ' 分钟前',
   hoursAgo: hours => hours + ' 小时前',
-  yesterday: '昨天',
-  pluginDescription: '在 DSH 中阅读你的 Miniflux 订阅。点击未读文章会标为已读；提供手动已读 / 未读和星标操作，可选滚过顶部时自动已读。不会自行调用模型。'
+  yesterday: '昨天'
 })
 
 /** The app's UI language, as it stamps `<html lang>` (the host keys CJK fonts on it), else the
@@ -332,6 +287,13 @@ function detectLocale() {
   }
 }
 
+export function createReader(React, P) {
+const { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+const h = React.createElement
+const jsx = (type, props, key) => h(type, key === undefined ? props : { ...props, key })
+const jsxs = jsx
+const { Button, Codicon, EmptyState, ErrorState, SegmentedControl, Separator } = createUI(React, P)
+const L = { ...EN }
 let activeLocale = 'en'
 
 /** Point every label at *locale* ('zh' or English). Returns the locale now in use. */
@@ -346,7 +308,6 @@ function applyLocale(locale = detectLocale()) {
 
 const internals = {}
 
-// The plugin's own name and description below are read when this module loads.
 applyLocale()
 
 // --- Reader store ------------------------------------------------------------------------
@@ -405,35 +366,12 @@ const positiveId = value => {
   return Number.isSafeInteger(number) && number > 0 ? number : null
 }
 
-const pageCount = (total, limit) => Math.max(1, Math.ceil((Number(total) || 0) / Math.max(1, limit)))
-const pageNumber = (offset, limit) => Math.floor((Number(offset) || 0) / Math.max(1, limit)) + 1
-const hasNextPage = (offset, limit, total) => (Number(offset) || 0) + limit < (Number(total) || 0)
-const hasPrevPage = offset => (Number(offset) || 0) > 0
-
-// --- Cursor pages ---------------------------------------------------------------------------
-// Pages are addressed by an entry-id cursor (`before_entry_id` = the last id shown, list
-// ordered by id, newest first), not by an offset. An offset counts from the start of a list
-// that shrinks when entries are marked read (or unstarred), so "offset + 25" skipped whatever
-// moved up; "ids below the last one shown" cannot skip and cannot repeat. Previous pages are
-// a bounded stack of the cursors that produced them. Miniflux's `total` is the count at or
-// below the CURRENT cursor, so the pages behind us are added back for the position display.
-
-/** Cursor history depth kept for Previous (~10k entries at 25 per page). */
-const MAX_PAGE_HISTORY = 400
-
-const firstPage = () => ({ offset: 0, cursor: null, history: [], pageIndex: 0 })
-const canGoBack = state => Array.isArray(state.history) && state.history.length > 0
-const canGoNext = state =>
-  Array.isArray(state.entries) && state.entries.length > 0 && (Number(state.total) || 0) > state.entries.length
-const pageTotal = state => (state.pageIndex || 0) + pageCount(state.total, state.limit)
-
 /** The article-pane fields, reset. Used whenever the list the article came from changes. */
 const closedArticle = () => ({ selectedId: null, article: null, articleStatus: 'idle', articleError: null })
 
 const emptyContent = {
   entries: [],
   total: 0,
-  offset: 0,
   selectedId: null,
   article: null,
   articleStatus: 'idle',
@@ -467,9 +405,14 @@ const MARK_ALL_OUTCOMES = ['applied', 'nothing', 'mismatch', 'unknown']
 
 const isCount = value => Number.isSafeInteger(value) && value >= 0
 const sameFlatObject = (a, b) => {
-  const keysA = Object.keys(a).sort()
-  const keysB = Object.keys(b).sort()
-  return keysA.length === keysB.length && keysA.every((key, index) => key === keysB[index] && a[key] === b[key])
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false
+  }
+  return true
 }
 
 /** The bulk route's answer exactly as `apply_mark_all_read` shapes it for *sent*, or null. */
@@ -596,8 +539,8 @@ function createBulkFence({ capacity = MAX_BULK_FENCES, holdMs = UNCERTAINTY_HOLD
   }
 }
 
-/** Auto-read choices. 'page-turn' marks seen entries read when the user turns the page. */
-const AUTO_READ_MODES = ['off', 'scroll', 'page-turn']
+/** Auto-read choices. */
+const AUTO_READ_MODES = ['off', 'scroll']
 const DEFAULT_AUTO_READ = 'scroll'
 /** Bounds on per-entry intent bookkeeping (explicit Mark read/unread history). */
 const MAX_INTENT_ENTRIES = 512
@@ -665,11 +608,9 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     hasSearchDraft: false,
     showShortcuts: false,
     limit: PAGE_SIZE,
-    ...firstPage(),
     ...streamStart(),
     queryGeneration: 0,
     autoReadPaused: null,
-    paging: false,
     scopeKey: scopeKeyOf(readScope()),
     scopeGeneration: 0,
     articleGeneration: 0,
@@ -847,8 +788,14 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     for (const entry of entries) {
       const id = positiveId(entry?.id)
       if (id === null || entry.uncertain !== true || unconfirmedWrites.has(id)) continue
-      const used = unconfirmedWrites.size + reservedWriteIds.filter(target => !unconfirmedWrites.has(target)).length
-      if (!reservedWriteIds.includes(id) && used >= MAX_WRITE_OVERRIDES) {
+      let extraReserved = 0
+      if (reservedWriteIds.length) {
+        for (let i = 0; i < reservedWriteIds.length; i += 1) {
+          if (!unconfirmedWrites.has(reservedWriteIds[i])) extraReserved += 1
+        }
+      }
+      const used = unconfirmedWrites.size + extraReserved
+      if ((reservedWriteIds.length === 0 || !reservedWriteIds.includes(id)) && used >= MAX_WRITE_OVERRIDES) {
         // The deadline represents overflow evidence without retaining unbounded
         // IDs or evicting any hold. No matching read/write unlocks it; only time does.
         capacityPausedUntil = now() + uncertaintyHoldMs
@@ -1057,7 +1004,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   // --- Seen entries and auto-read ---------------------------------------------------------
   // ID-based exposure outlives virtual DOM rows, but not a layout/query/visibility baseline.
   // Scroll mode only accepts measured list exposure, never article opening or DOM removal.
-  // Direct legacy page-turn APIs remain available for old regression controls.
   const exposed = new Set()
   /** Ids the user explicitly marked unread: auto-read never touches them again in this scope. */
   const suppressed = new Set()
@@ -1140,35 +1086,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
 
   const onPage = id => entryIndexOf(id) !== -1
 
-  const markSeen = (entryId, fromList = false) => {
-    const id = positiveId(entryId)
-    if (disposed || id === null || !isVisible() || !onPage(id) || (state.autoRead === 'scroll' && !fromList)) return false
-    exposed.add(id)
-    return true
-  }
-
-  /** The seen, still-unread, not-suppressed entries of the page being left. */
-  const autoReadCandidates = () => {
-    if (state.autoRead !== 'page-turn' || !isVisible() || userIntent.size >= MAX_INTENT_ENTRIES) return []
-    return state.entries
-      .filter(entry => exposed.has(entry.id) && entry.status === 'unread' && entry.uncertain !== true && !suppressed.has(entry.id))
-      .filter(entry => !(state.pending[entry.id] && state.pending[entry.id].read))
-      .map(entry => entry.id)
-  }
-
-  /** Queue the auto-read for a page turn. Anything the user decides about an entry after this
-   *  moment wins: such ids are dropped when the write's turn comes. */
-  const queueAutoRead = () => {
-    const ids = autoReadCandidates()
-    exposed.clear()
-    if (ids.length === 0 || bulkActive || accountHeld()) return
-    const decidedAt = intentSeq
-    void writeStatus(ids, 'read', {
-      filter: id =>
-        state.autoRead === 'page-turn' && !suppressed.has(id) && (userIntent.get(id) || 0) <= decidedAt
-    })
-  }
-
   function writeStatus(ids, status, { filter } = {}) {
     return enqueueWrite({
       ids,
@@ -1222,10 +1139,11 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     if (disposed || state.search || state.hasSearchDraft || capture.scopeGeneration !== scopeGeneration || capture.collectionGeneration !== collectionGeneration ||
       capture.scopeKey !== state.scopeKey || !liveScopeMatches()) return { status: 'stale', message: L.bulkStale }
     if (accountHeld()) return { status: 'uncertain', message: L.bulkHeld }
-    if (capacityPaused() || unconfirmedWrites.size > 0 || [...overrides.values()].some(known => known.uncertain) ||
-      state.entries.some(entry => entry.uncertain === true) || state.article?.uncertain === true) {
+    if (capacityPaused() || unconfirmedWrites.size > 0 || state.article?.uncertain === true) {
       return { status: 'refused', message: L.bulkBlocked }
     }
+    for (const known of overrides.values()) if (known.uncertain) return { status: 'refused', message: L.bulkBlocked }
+    for (let i = 0; i < state.entries.length; i += 1) if (state.entries[i].uncertain === true) return { status: 'refused', message: L.bulkBlocked }
     return null
   }
 
@@ -1269,7 +1187,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     // Cached bodies carry pre-bulk read states that no per-entry read-back corrects.
     clearArticleCache()
     const selected = state.selectedId
-    patch(firstPage())
     void loadList()
     void loadCollections()
     if (selected !== null) void rereadArticle(selected)
@@ -1350,7 +1267,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
   }
 
 
-  const query = (cursor = state.cursor, limit = state.limit) => {
+  const query = (cursor = null, limit = state.limit) => {
     const params = new URLSearchParams()
     params.set('view', state.view)
     params.set('limit', String(limit))
@@ -1542,20 +1459,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     return token.promise
   }
 
-  /** Move to the page *cursor* produces. The article pane belonged to the page being left.
-   *  This explicit turn is the ONLY place auto-read is queued. */
-  async function turnPage(cursor, history) {
-    queueAutoRead()
-    clickQueryGeneration += 1
-    invalidate('article')
-    patch({ paging: true, cursor, history, pageIndex: history.length, offset: 0, ...closedArticle() })
-    try {
-      await loadList()
-    } finally {
-      patch({ paging: false })
-    }
-  }
-
   async function loadCollections() {
     if (disposed) return
     if (countsTimer !== null) clearTimeout(countsTimer)
@@ -1660,7 +1563,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     reload() {
       if (disposed) return Promise.resolve()
       invalidate('article')
-      patch({ ...firstPage(), ...closedArticle() })
+      patch(closedArticle())
       return loadList()
     },
     loadMore,
@@ -1679,7 +1582,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       clickQueryGeneration += 1
       invalidate('article')
       exposed.clear()
-      patch({ view, ...firstPage(), ...closedArticle() })
+      patch({ view, ...closedArticle() })
       await loadList()
     },
 
@@ -1697,7 +1600,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       clickQueryGeneration += 1
       invalidate('article')
       exposed.clear()
-      patch({ search: next, collectionGeneration: ++collectionGeneration, ...firstPage(), ...closedArticle() })
+      patch({ search: next, collectionGeneration: ++collectionGeneration, ...closedArticle() })
       await loadList()
     },
 
@@ -1726,7 +1629,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       collectionGeneration += 1
       invalidate('article')
       exposed.clear()
-      patch({ categoryId: id, feedId: null, collectionGeneration, ...firstPage(), ...closedArticle() })
+      patch({ categoryId: id, feedId: null, collectionGeneration, ...closedArticle() })
       await loadList()
     },
 
@@ -1739,7 +1642,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
       collectionGeneration += 1
       invalidate('article')
       exposed.clear()
-      patch({ feedId: id, categoryId: null, collectionGeneration, ...firstPage(), ...closedArticle() })
+      patch({ feedId: id, categoryId: null, collectionGeneration, ...closedArticle() })
       await loadList()
     },
 
@@ -1748,36 +1651,20 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
      *  filtered to the category and still sent `category_id` upstream. */
     async clearScope() {
       if (disposed) return
-      if (state.feedId === null && state.categoryId === null && state.pageIndex === 0) return
+      if (state.feedId === null && state.categoryId === null) return
       clickQueryGeneration += 1
       collectionGeneration += 1
       invalidate('article')
       exposed.clear()
-      patch({ feedId: null, categoryId: null, collectionGeneration, ...firstPage(), ...closedArticle() })
+      patch({ feedId: null, categoryId: null, collectionGeneration, ...closedArticle() })
       await loadList()
     },
 
-    /** Turn to the next page: entries with ids below the last one shown. One turn at a time. */
-    async nextPage() {
-      if (disposed || state.paging || state.status === 'loading' || !canGoNext(state)) return
-      const last = positiveId(state.entries[state.entries.length - 1].id)
-      if (last === null) return
-      let history = [...state.history, state.cursor]
-      if (history.length > MAX_PAGE_HISTORY) history = [history[0], ...history.slice(-(MAX_PAGE_HISTORY - 1))]
-      await turnPage(last, history)
-    },
-
-    async prevPage() {
-      if (disposed || state.paging || state.status === 'loading' || !canGoBack(state)) return
-      await turnPage(state.history[state.history.length - 1], state.history.slice(0, -1))
-    },
-
-    /** Restart the stream without writes. Legacy direct page APIs retain their cursor. The open
-     *  article stays open and is re-read in place, as after Mark all read: same selection and
-     *  article generation, so a handoff that is in progress is not superseded. */
+    /** Restart the stream without writes. The open article stays open and is re-read in place,
+     *  as after Mark all read: same selection and article generation, so a handoff that is in
+     *  progress is not superseded. */
     refresh() {
       if (disposed) return Promise.resolve()
-      if (!state.history.length) patch(firstPage())
       void loadCollections()
       if (state.selectedId !== null && state.articleStatus !== 'loading') void rereadArticle(state.selectedId)
       return loadList({ keep: true })
@@ -1807,7 +1694,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         articleCache.delete(id)
         articleCache.set(id, cached)
         patch({ selectedId: id, articleGeneration: generation, article: withOverrides(cached.article, cached.seq), articleStatus: 'ready', articleError: null })
-        markSeen(id)
         schedulePrefetch(id)
       } else {
         patch({ selectedId: id, articleGeneration: generation, article: null, articleStatus: 'loading', articleError: null })
@@ -1834,11 +1720,7 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         if (!current(token)) return
         if (matches) cacheArticle(article, sinceSeq, epoch)
         patch({ article: withOverrides(article, sinceSeq), articleStatus: 'ready', articleError: null })
-        if (!cached) {
-          // The body is on screen now: that is "seen" - but nothing is written until a page turn.
-          markSeen(id)
-          schedulePrefetch(id)
-        }
+        if (!cached) schedulePrefetch(id)
       } catch (error) {
         if (!current(token)) return
         // A cached copy stays on screen; only a first open reports the failure.
@@ -1917,7 +1799,10 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     /** The view reports a card the list scroller showed. Ignored unless it is on this page and
      *  the document is visible. Never writes. */
     noteExposed(entryId) {
-      return markSeen(entryId, true)
+      const id = positiveId(entryId)
+      if (disposed || id === null || !isVisible() || !onPage(id)) return false
+      exposed.add(id)
+      return true
     },
     isExposed(entryId) {
       const id = positiveId(entryId)
@@ -1941,11 +1826,11 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         }
         candidates.set(id, proof)
       }
-      scheduleAutomatic()
+      if (candidates.size > 0) scheduleAutomatic()
     },
     getScrollBounds: () => ({ seen: exposed.size, candidates: candidates.size, automaticBatches: automaticBatch ? 1 : 0, intents: userIntent.size, suppressed: suppressed.size, uncertainty: unconfirmedWrites.size, overrides: overrides.size }),
 
-    /** 'off' or 'page-turn'. A local preference; it never writes to Miniflux. */
+    /** 'off' or 'scroll'. A local preference; it never writes to Miniflux. */
     setAutoRead(mode) {
       if (disposed || !AUTO_READ_MODES.includes(mode) || mode === state.autoRead) return false
       resetEvidence(listVisible)
@@ -2047,11 +1932,9 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
         status: 'idle',
         error: null,
         configured: null,
-        ...firstPage(),
         ...streamStart(),
         queryGeneration: state.queryGeneration + 1,
         autoReadPaused: null,
-        paging: false,
         ...emptyContent
       }
       // Restored synchronously, before the new account's first read or any write.
@@ -2063,29 +1946,6 @@ function createReaderStore({ rest, scope, autoRead = DEFAULT_AUTO_READ, isVisibl
     }
   }
 }
-
-/** Framework-free observable-scope watcher, also exercised by isolation regressions. */
-function createScopeWatcher({ store, state, activeConnectionId, onTargetChange = () => {} }) {
-  const push = () => {
-    onTargetChange()
-    const scope = { connectionId: activeConnectionId ? activeConnectionId() : null, profile: state.profile.get() }
-    if (scopeKeyOf(scope) !== store.getState().scopeKey) void store.setScope(scope)
-  }
-  const unsubscribes = [state.profile.listen(push)]
-  if (state.connectionId && typeof state.connectionId.listen === 'function') {
-    unsubscribes.push(state.connectionId.listen(push))
-  }
-  // Chat focus is NOT the REST backend. Invalidate handoffs on focus changes,
-  // but never relabel ambient ctx.rest data as belonging to that chat's owner.
-  for (const atom of [state.focusedSessionOwner, state.focusedStoredSessionId]) {
-    if (atom && typeof atom.listen === 'function') unsubscribes.push(atom.listen(onTargetChange))
-  }
-  return () => {
-    onTargetChange()
-    unsubscribes.forEach(unsubscribe => unsubscribe())
-  }
-}
-
 
 // --- Article body: feed HTML -> a safe React tree -----------------------------------------
 //
@@ -2237,33 +2097,43 @@ function safeHref(value) {
   return ''
 }
 
+const IPV6_GLOBAL_RE = /^[23][0-9a-f]{3}:/
+const IPV6_SPECIAL_RE = /^(?:2002:|2001:(?:0:|db8:))/
+const IPV4_RE = /^\d+\.\d+\.\d+\.\d+$/
+const LOCAL_HOST_RE = /(?:^|\.)(?:localhost|local|internal|lan|home|home\.arpa)$/
+
 /** Image targets have an independent policy from user-activated external links. */
 function safeImageSrc(value, sourceUrl) {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return ''
   try {
     const decoded = decodeEntities(value)
     let url
-    try {
-      url = new URL(decoded)
-    } catch {
-      if (typeof sourceUrl !== 'string' || sourceUrl.length > 2048) return ''
+    if (decoded.indexOf(':') === -1) {
+      if (typeof sourceUrl !== 'string' || !sourceUrl || sourceUrl.length > 2048) return ''
       url = new URL(decoded, sourceUrl)
+    } else {
+      try {
+        url = new URL(decoded)
+      } catch {
+        if (typeof sourceUrl !== 'string' || !sourceUrl || sourceUrl.length > 2048) return ''
+        url = new URL(decoded, sourceUrl)
+      }
     }
-    if (url.href.length > 2048 || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''
+    if (url.href.length > 2048 || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return ''
     // WHATWG URL normalizes hex/octal/short IPv4 and compressed/mapped IPv6 before checking.
     const hostname = url.hostname.toLowerCase().replace(/\.$/, '')
-    if (hostname.startsWith('[')) {
+    if (hostname.charCodeAt(0) === 91) {
       const address = hostname.slice(1, -1)
       // Only global unicast; refuse loopback, link/unique local, mapped and transition forms.
-      if (!/^[23][0-9a-f]{3}:/.test(address) || /^(2002:|2001:(0:|db8:))/.test(address)) return ''
-    } else if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+      if (!IPV6_GLOBAL_RE.test(address) || IPV6_SPECIAL_RE.test(address)) return ''
+    } else if (IPV4_RE.test(hostname)) {
       const [a, b, c] = hostname.split('.').map(Number)
       if (a === 0 || a === 10 || a === 127 || a >= 224 ||
           (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
           (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0)) ||
           (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
           (a === 203 && b === 0 && c === 113)) return ''
-    } else if (!hostname.includes('.') || /(^|\.)(localhost|local|internal|lan|home|home\.arpa)$/.test(hostname)) {
+    } else if (!hostname.includes('.') || LOCAL_HOST_RE.test(hostname)) {
       return ''
     }
     return url.href
@@ -2282,12 +2152,13 @@ const boundedSpan = value => {
 function pickAttributes(name, attrs) {
   if (name === 'a') {
     const href = safeHref(attrs.href)
-    return href ? { href } : {}
+    return href ? { href } : EMPTY_ATTRS
   }
   if (name === 'td' || name === 'th') {
-    const kept = {}
     const colSpan = boundedSpan(attrs.colspan)
     const rowSpan = boundedSpan(attrs.rowspan)
+    if (!colSpan && !rowSpan) return EMPTY_ATTRS
+    const kept = {}
     if (colSpan) kept.colSpan = colSpan
     if (rowSpan) kept.rowSpan = rowSpan
     return kept
@@ -2295,7 +2166,7 @@ function pickAttributes(name, attrs) {
   if (name === 'time' && typeof attrs.datetime === 'string' && attrs.datetime.length <= 64) {
     return { dateTime: decodeEntities(attrs.datetime) }
   }
-  return {}
+  return EMPTY_ATTRS
 }
 
 /** Index of the `>` that closes the tag starting at *start*, honouring quoted values. */
@@ -2329,6 +2200,7 @@ function findRawTextEnd(source, from, name) {
 }
 
 const TAG_NAME_RE = /^([a-zA-Z][a-zA-Z0-9:._-]*)/
+const TAG_NAME_AT_RE = /[a-zA-Z][a-zA-Z0-9:._-]*/y
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*("([^"]*)"|'([^']*)'|([^\s"'`=<>]+)))?/g
 const SELF_CLOSING_RE = /\/\s*$/
 const ATTR_TAGS = new Set(['a', 'img', 'td', 'th', 'time'])
@@ -2454,7 +2326,7 @@ function parseArticleHtml(html, sourceUrl) {
       return
     }
     const mapped = approvedTag(name)
-    if (mapped) addChild({ type: 'element', tag: mapped, attrs: {}, children: [] })
+    if (mapped) addChild({ type: 'element', tag: mapped, attrs: EMPTY_ATTRS, children: [] })
   }
 
   let cursor = 0
@@ -2496,15 +2368,16 @@ function parseArticleHtml(html, sourceUrl) {
       if (droppedDepth === 0 && textBudget > 0) addText(source.slice(open))
       break
     }
-    const raw = source.slice(open + 1, end)
     cursor = end + 1
-    if (raw.length === 0) {
-      addText('<>')
+    if (nextCode === 47) {
+      TAG_NAME_AT_RE.lastIndex = open + 2
+      const closing = TAG_NAME_AT_RE.exec(source)
+      if (closing && closing.index + closing[0].length <= end) closeTag(closing[0].toLowerCase())
       continue
     }
-    if (raw.charCodeAt(0) === 47) {
-      const closing = TAG_NAME_RE.exec(raw.slice(1))
-      if (closing) closeTag(closing[1].toLowerCase())
+    const raw = source.slice(open + 1, end)
+    if (raw.length === 0) {
+      addText('<>')
       continue
     }
     const tag = parseTag(raw, droppedDepth === 0 && nodeBudget > 0)
@@ -2535,7 +2408,7 @@ function parseArticleHtml(html, sourceUrl) {
       continue
     }
     if (mapped === 'table') hasTable = true
-    const node = { type: 'element', tag: mapped, attrs: pickAttributes(tag.name, tag.attrs), children: [] }
+    const node = { type: 'element', tag: mapped, attrs: tag.attrs === EMPTY_ATTRS ? EMPTY_ATTRS : pickAttributes(tag.name, tag.attrs), children: [] }
     const added = addChild(node) ? node : null
     pushEntry({ tag: tag.name, node: added, dropped: false, parent: added || parent })
   }
@@ -2560,7 +2433,7 @@ function normalizeTables(node) {
     for (const child of node.children) {
       if (child.type === 'element' && child.tag === 'tr') {
         if (!rows) {
-          rows = { type: 'element', tag: 'tbody', attrs: {}, children: [] }
+          rows = { type: 'element', tag: 'tbody', attrs: EMPTY_ATTRS, children: [] }
           grouped.push(rows)
         }
         rows.children.push(child)
@@ -2576,22 +2449,24 @@ function normalizeTables(node) {
   node.children.forEach(normalizeTables)
 }
 
+const ARTICLE_IMAGE_STYLE = Object.freeze({ display: 'block', maxWidth: '100%', maxHeight: '75vh', width: 'auto', height: 'auto', objectFit: 'contain' })
+
 /** A failed image stays a placeholder until its safe source changes; never retry externally. */
 function ArticleImage({ node }) {
   const [failedSrc, setFailedSrc] = useState(null)
   if (!node.src || failedSrc === node.src) {
-    return jsx('span', {
+    return h('span', {
       'data-image': node.src ? 'failed' : 'blocked',
       children: L.imagePlaceholder(node.alt)
     })
   }
-  return jsx('img', {
+  return h('img', {
     src: node.src, alt: node.alt, loading: 'lazy', decoding: 'async',
     // Native img loading works without server CORS changes. Never attach backend credentials,
     // authorization headers or signing material; browser origin/cookie policies remain native.
     referrerPolicy: 'no-referrer',
     // Feed dimensions are discarded: no attacker-sized blank area, including on failure.
-    style: { display: 'block', maxWidth: '100%', maxHeight: '75vh', width: 'auto', height: 'auto', objectFit: 'contain' },
+    style: ARTICLE_IMAGE_STYLE,
     onError: () => setFailedSrc(node.src)
   })
 }
@@ -2603,12 +2478,16 @@ function renderArticleNodes(nodes, options = {}) {
   const renderNode = (node, key) => {
     if (node.type === 'text') return node.value
     if (node.type === 'image') {
-      return jsx(ArticleImage, { node }, key)
+      return h(ArticleImage, { key, node })
     }
     const children = node.children
-    const props = node.tag === 'a' ? {} : { ...node.attrs }
+    const props = node.tag === 'a' || node.attrs === EMPTY_ATTRS ? { key } : { ...node.attrs, key }
     if (children.length === 1) props.children = renderNode(children[0], '0')
-    else if (children.length > 1) props.children = children.map((child, index) => renderNode(child, String(index)))
+    else if (children.length > 1) {
+      const rendered = new Array(children.length)
+      for (let i = 0; i < children.length; i += 1) rendered[i] = renderNode(children[i], String(i))
+      props.children = rendered
+    }
     if (node.tag === 'a') {
       const href = node.attrs.href
       if (href) {
@@ -2627,10 +2506,13 @@ function renderArticleNodes(nodes, options = {}) {
         }
       }
     }
-    return (children.length > 1 ? jsxs : jsx)(node.tag, props, key)
+    return h(node.tag, props)
   }
 
-  return (Array.isArray(nodes) ? nodes : []).map((node, index) => renderNode(node, String(index)))
+  if (!Array.isArray(nodes) || nodes.length === 0) return EMPTY_LIST
+  const out = new Array(nodes.length)
+  for (let i = 0; i < nodes.length; i += 1) out[i] = renderNode(nodes[i], String(i))
+  return out
 }
 
 // --- Explicit AI handoff -----------------------------------------------------------------
@@ -2722,7 +2604,10 @@ function articleText(html, limit = MAX_HANDOFF_CHARS) {
  */
 /** Remove the block delimiters from feed-controlled text, however they are spelled. */
 function stripMarkers(text) {
-  return String(text).split(HANDOFF_BEGIN).join('[removed]').split(HANDOFF_END).join('[removed]')
+  let out = String(text)
+  if (out.includes(HANDOFF_BEGIN)) out = out.split(HANDOFF_BEGIN).join('[removed]')
+  if (out.includes(HANDOFF_END)) out = out.split(HANDOFF_END).join('[removed]')
+  return out
 }
 
 /**
@@ -2847,9 +2732,11 @@ function createHandoffController({ getScope, requestSummary, discuss, notify } =
   const putSummary = (key, record) => {
     const next = { ...summaries }
     if (record) next[key] = Object.freeze(record); else delete next[key]
-    for (const old of Object.keys(next)) {
-      if (Object.keys(next).length <= MAX_SUMMARIES) break
-      if (old !== key && next[old].status !== 'working') delete next[old]
+    const keys = Object.keys(next)
+    let count = keys.length
+    for (let i = 0; i < keys.length && count > MAX_SUMMARIES; i += 1) {
+      const old = keys[i]
+      if (old !== key && next[old].status !== 'working') { delete next[old]; count -= 1 }
     }
     summaries = Object.freeze(next); emit()
   }
@@ -2923,7 +2810,6 @@ function createHandoffController({ getScope, requestSummary, discuss, notify } =
     attachView() { attached++; return () => { if (--attached === 0) clearSummaryInput() } },
     dismissSummary(key) { if (summaries[key]?.status !== 'working') putSummary(key, null) },
     dismiss() { operation++; busy = false; set({ status: 'idle' }) },
-    reopen: async () => false,
     dispose() { disposed = true; epoch++; operation++; listeners.clear(); summaries = Object.freeze({}); clearSummaryInput() }
   }
 }
@@ -2943,10 +2829,7 @@ const T = {
   text: 'var(--dsw-alias-label-primary)',
   muted: 'var(--dsw-alias-label-tertiary)',
   border: 'var(--dsw-alias-border-l1)',
-  card: 'var(--dsw-alias-bg-layer-1)',
-  surface: 'var(--dsw-alias-bg-layer-2)',
-  rowActive: 'var(--dsw-alias-interactive-bg-hover)',
-  rowHover: 'var(--dsw-alias-interactive-bg-hover)'
+  rowActive: 'var(--dsw-alias-interactive-bg-hover)'
 }
 
 /** The reader's only stylesheet, rendered once inside its own root.
@@ -3010,9 +2893,7 @@ const READER_CSS = [
   BODY_SELECTOR + ' > :where(:last-child) { margin-bottom: 0; }'
 ].join('\n')
 
-function ReaderStyles() {
-  return jsx('style', { 'data-reader-styles': 'true', children: READER_CSS })
-}
+const READER_STYLES_EL = jsx('style', { 'data-reader-styles': 'true', children: READER_CSS }, 'styles')
 
 const row = (extra = {}) => ({
   display: 'flex',
@@ -3055,35 +2936,9 @@ function indexOfEntry(entries, id) {
   return entryPositions(entries).get(id) ?? -1
 }
 
-/** The global unread list's total: Miniflux's category totals, else the feed counters. Feeds and
- *  categories set to "Hide entries in global unread list" are left out, as in Miniflux itself. */
-const totalUnreadOf = (categories, feeds) => {
-  const categoryList = Array.isArray(categories) ? categories : []
-  const feedList = Array.isArray(feeds) ? feeds : []
-  let hiddenCategories = null
-  for (const category of categoryList) {
-    if (category?.hide_globally === true) (hiddenCategories ||= new Set()).add(category.id)
-  }
-  let hasHidden = hiddenCategories !== null
-  if (!hasHidden) {
-    for (const feed of feedList) {
-      if (feed?.hide_globally === true) { hasHidden = true; break }
-    }
-  }
-  let total = 0
-  if (hasHidden) {
-    for (const feed of feedList) {
-      if (feed?.hide_globally === true || hiddenCategories?.has(feed?.category_id)) continue
-      if (Number.isSafeInteger(feed?.unread_count) && feed.unread_count > 0) total += feed.unread_count
-    }
-    return total
-  }
-  const source = categoryList.length ? categoryList : feedList
-  for (const item of source) {
-    if (Number.isSafeInteger(item?.unread_count) && item.unread_count > 0) total += item.unread_count
-  }
-  return total
-}
+/** The global unread list's total: delegates directly to the production sidebar model. */
+const totalUnreadOf = (categories, feeds) =>
+  sidebarModelOf(Array.isArray(categories) ? categories : EMPTY_LIST, Array.isArray(feeds) ? feeds : EMPTY_LIST).totalUnread
 
 const BADGE_STYLE = { color: T.muted, fontSize: 13, flexShrink: 0, fontVariantNumeric: 'tabular-nums', fontWeight: 400 }
 /** A sidebar count: shown only when there is something unread, tabular so columns align. */
@@ -3191,26 +3046,36 @@ function sidebarModelOf(categories, feeds) {
   if (model) return model
   const byCategory = new Map()
   const hiddenCategories = new Set()
+  let categoryUnread = 0
   for (const category of categories) {
-    byCategory.set(category.id, [])
-    if (category.hide_globally) hiddenCategories.add(category.id)
+    if (category) byCategory.set(category.id, [])
+    if (category?.hide_globally === true) hiddenCategories.add(category.id)
+    if (Number.isSafeInteger(category?.unread_count) && category.unread_count > 0) categoryUnread += category.unread_count
   }
   const orphanFeeds = []
   const categoryHasHidden = new Set()
   const feedCategoryById = new Map()
   let hasHidden = hiddenCategories.size > 0
+  let visibleFeedUnread = 0
+  let allFeedUnread = 0
   for (const feed of feeds) {
-    const bucket = byCategory.get(feed.category_id)
+    const bucket = byCategory.get(feed?.category_id)
     if (bucket) {
       bucket.push(feed)
       feedCategoryById.set(feed.id, feed.category_id)
-    } else orphanFeeds.push(feed)
-    if (feed.hide_globally) {
+    } else if (feed) orphanFeeds.push(feed)
+    const feedHidden = feed?.hide_globally === true
+    if (feedHidden) {
       hasHidden = true
       if (bucket) categoryHasHidden.add(feed.category_id)
     }
+    if (Number.isSafeInteger(feed?.unread_count) && feed.unread_count > 0) {
+      allFeedUnread += feed.unread_count
+      if (!feedHidden && !hiddenCategories.has(feed?.category_id)) visibleFeedUnread += feed.unread_count
+    }
   }
-  model = { byCategory, orphanFeeds, totalUnread: totalUnreadOf(categories, feeds), hasHidden, categoryHasHidden, feedCategoryById }
+  const totalUnread = hasHidden ? visibleFeedUnread : categories.length ? categoryUnread : allFeedUnread
+  model = { byCategory, orphanFeeds, hiddenCategories, totalUnread, hasHidden, categoryHasHidden, feedCategoryById }
   if (!byFeeds) { byFeeds = new WeakMap(); sidebarModelCache.set(categories, byFeeds) }
   byFeeds.set(feeds, model)
   return model
@@ -3361,8 +3226,6 @@ function EntryWriteNotice({ entry, error }) {
 
 /** Present to assistive technology, takes no space on screen. */
 const VISUALLY_HIDDEN = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(100%)', whiteSpace: 'nowrap' }
-/** A row's trailing status glyph box (12px codicon), reserved whether or not it is drawn. */
-const STATUS_SLOT = { display: 'inline-flex', flexShrink: 0, width: 12, height: 12 }
 
 const entryDateCache = new WeakMap()
 function entryDateInfo(entry) {
@@ -3453,54 +3316,6 @@ function EntryOpenButton({ entry, selected, onOpen, pending = false, now = Date.
   )
 }
 
-function Pagination({ state, actions }) {
-  const index = state.pageIndex || 0
-  const pages = pageTotal(state)
-  // Shown whenever there is somewhere to go - including Back after the remaining total shrank.
-  if (pages <= 1 && index === 0) return null
-  const current = index + 1
-  const paging = Boolean(state.paging) || state.status === 'loading'
-  return jsxs(
-    'div',
-    {
-      'data-page-nav': 'true',
-      style: {
-        ...row({ justifyContent: 'space-between' }),
-        borderTop: '1px solid ' + T.border,
-        padding: '0.5rem 0.75rem'
-      },
-      children: [
-        jsx(
-          Button,
-          {
-            'data-page-prev': 'true',
-            disabled: paging || !canGoBack(state),
-            onClick: actions.prevPage,
-            children: L.prev
-          },
-          'prev'
-        ),
-        jsx(
-          'span',
-          { style: { color: T.muted, fontSize: '0.8125rem' }, children: current + ' / ' + Math.max(current, pages) },
-          'position'
-        ),
-        jsx(
-          Button,
-          {
-            'data-page-next': 'true',
-            disabled: paging || !canGoNext(state),
-            onClick: actions.nextPage,
-            children: L.next
-          },
-          'next'
-        )
-      ]
-    },
-    'pagination'
-  )
-}
-
 /**
  * The filters that normally live in the sidebar, for a narrow window: the view switcher and one
  * scope picker (All feeds, then each category followed by its indented feeds, with unread counts).
@@ -3516,22 +3331,20 @@ const NarrowFilters = memo(function NarrowFilters({ categories, feeds, categoryI
   const items = useMemo(() => {
     const formatCount = new Intl.NumberFormat(L.numberLocale).format
     const counted = (name, count) => name + (count > 0 ? ' · ' + formatCount(count) : '')
-    const hiddenCategories = new Set(categories.filter(category => category.hide_globally).map(category => category.id))
+    const { byCategory, orphanFeeds, hiddenCategories, totalUnread, categoryHasHidden } = sidebarModelOf(categories, feeds)
     const hiddenFeed = feed => feed.hide_globally || hiddenCategories.has(feed.category_id)
-    const allLabel = counted(L.allFeeds, totalUnreadOf(categories, feeds))
+    const allLabel = counted(L.allFeeds, totalUnread)
     const items = [{ id: 'all', label: allLabel, text: allLabel }]
     const choice = (kind, id, text, hint) => ({ id: kind + ':' + id, text,
       label: jsx('span', { 'data-scope-kind': kind, title: hint || undefined, style: kind === 'category' ? SCOPE_CATEGORY_ITEM : SCOPE_FEED_ITEM, children: text }) })
-    const byCategory = new Map(categories.map(category => [category.id, []]))
-    const orphans = []
-    for (const feed of feeds) (byCategory.get(feed.category_id) || orphans).push(feed)
     for (const category of categories) {
+      const group = byCategory.get(category.id) || EMPTY_LIST
       items.push({ type: 'separator', id: 'separator:' + category.id })
-      items.push(choice('category', category.id, counted(L.allIn(category.title), category.unread_count), category.hide_globally ? L.hiddenFromUnread : byCategory.get(category.id).some(hiddenFeed) ? L.includesHiddenFeeds : ''))
-      for (const feed of byCategory.get(category.id)) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
+      items.push(choice('category', category.id, counted(L.allIn(category.title), category.unread_count), category.hide_globally ? L.hiddenFromUnread : categoryHasHidden.has(category.id) ? L.includesHiddenFeeds : ''))
+      for (const feed of group) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
     }
-    if (orphans.length) items.push({ type: 'separator', id: 'separator:other' }, { type: 'label', id: 'label:other', text: L.otherFeeds })
-    for (const feed of orphans) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
+    if (orphanFeeds.length) items.push({ type: 'separator', id: 'separator:other' }, { type: 'label', id: 'label:other', text: L.otherFeeds })
+    for (const feed of orphanFeeds) items.push(choice('feed', feed.id, counted(feed.title, feed.unread_count), hiddenFeed(feed) ? L.hiddenFromUnread : ''))
     return items
   }, [categories, feeds, locale])
   const selectedLabel = items.find(item => item.id === value)?.text || L.allFeeds
@@ -4054,6 +3867,28 @@ const ExposedRows = memo(function ExposedRows({
   const start = Math.min(entries.length, Math.max(0, windowRange.anchor - base))
   const end = Math.min(entries.length, start + count)
   const onOpen = actions.openClickedEntry || actions.openEntry
+  const rowChildren = [
+    jsx('div', { 'data-top-spacer': 'true', 'aria-hidden': true, style: { height: (base + start) * ROW_HEIGHT } }, 'top')
+  ]
+  for (let i = start; i < end; i += 1) {
+    const entry = entries[i]
+    rowChildren.push(jsx(EntryRow, {
+      entry, selected: entry.id === selectedId, onOpen,
+      error: writeErrors?.[entry.id], index: base + i,
+      pending: Boolean(pending?.[entry.id]?.read), now: minute, locale: activeLocale
+    }, 'row-' + entry.id))
+  }
+  rowChildren.push(
+    jsx('div', { 'data-bottom-spacer': 'true', 'aria-hidden': true, style: { height: (entries.length - start) * ROW_HEIGHT } }, 'bottom'),
+    jsxs('div', { 'data-stream-footer': 'true', style: { padding: '0.75rem', color: T.muted }, children: [
+      loadMoreError ? jsx('span', { role: 'status', children: loadMoreError }, 'error') : null,
+      exhausted ? null : jsx(Button, {
+        'data-load-more': 'true', disabled: Boolean(loadingMore),
+        onClick: loadMoreError ? actions.retryLoadMore : actions.loadMore,
+        children: loadingMore ? L.loading : loadMoreError ? L.retryLoadMore : L.loadMore
+      }, 'more')
+    ] }, 'footer')
+  )
   return jsxs('div', {
     ref: scrollerRef,
     'data-list-scroller': 'true',
@@ -4062,32 +3897,9 @@ const ExposedRows = memo(function ExposedRows({
     'aria-label': L.articleList,
     'aria-busy': refreshing ? true : undefined,
     style: { flex: '1 1 0', minHeight: 0, padding: 0, border: 0, overflow: 'auto', overflowAnchor: 'none' },
-    children: [
-      jsx('div', { 'data-top-spacer': 'true', 'aria-hidden': true, style: { height: (base + start) * ROW_HEIGHT } }, 'top'),
-      ...entries.slice(start, end).map((entry, i) => jsx(EntryRow, {
-        entry, selected: entry.id === selectedId, onOpen,
-        error: writeErrors?.[entry.id], index: base + start + i,
-        pending: Boolean(pending?.[entry.id]?.read), now: minute, locale: activeLocale
-      }, 'row-' + entry.id)),
-      jsx('div', { 'data-bottom-spacer': 'true', 'aria-hidden': true, style: { height: (entries.length - start) * ROW_HEIGHT } }, 'bottom'),
-      jsxs('div', { 'data-stream-footer': 'true', style: { padding: '0.75rem', color: T.muted }, children: [
-        loadMoreError ? jsx('span', { role: 'status', children: loadMoreError }, 'error') : null,
-        exhausted ? null : jsx(Button, {
-          'data-load-more': 'true', disabled: Boolean(loadingMore),
-          onClick: loadMoreError ? actions.retryLoadMore : actions.loadMore,
-          children: loadingMore ? L.loading : loadMoreError ? L.retryLoadMore : L.loadMore
-        }, 'more')
-      ] }, 'footer')
-    ]
+    children: rowChildren
   }, 'rows')
 })
-
-/** A trailing check, as the host's own dropdown checkbox items draw it. */
-const menuCheck = checked => jsx('span', {
-  'aria-hidden': true,
-  style: { marginLeft: 'auto', paddingLeft: '0.5rem', display: 'inline-flex', visibility: checked ? 'visible' : 'hidden' },
-  children: jsx(Codicon, { name: 'check', size: '0.75rem' })
-}, 'check')
 
 /** Shared DSH menu; its keyboard events do not trigger reader shortcuts. */
 function MoreMenu({ state, actions }) {
@@ -4137,7 +3949,8 @@ function MarkAllReadControl({ state, actions }) {
 
 /** The account hold an unknown bulk outcome leaves, else pending wait or why the latest bulk was not sent.
  *  A bulk that went through says nothing: the refreshed list shows it. */
-const BULK_FAILURES = ['refused', 'stale', 'busy']
+const BULK_FAILURES = new Set(['refused', 'stale', 'busy'])
+const BULK_NOTICE_BOX = { color: T.muted, padding: '0.5rem 0.75rem', fontSize: '0.8125rem', borderBottom: '1px solid ' + T.border, overflowWrap: 'anywhere' }
 const REDUNDANT_BULK_DETAILS = new Set([
   EN.bulkUnknown,
   ZH.bulkUnknown,
@@ -4149,13 +3962,12 @@ const formatCountdown = ms => {
   const seconds = totalSeconds % 60
   return minutes + ':' + (seconds < 10 ? '0' + seconds : String(seconds))
 }
-function BulkNotice({ state, actions }) {
-  const box = { color: T.muted, padding: '0.5rem 0.75rem', fontSize: '0.8125rem', borderBottom: '1px solid ' + T.border, overflowWrap: 'anywhere' }
-  const holdUntil = state.bulkHold && !state.bulkHold.pending && Number.isFinite(state.bulkHold.until) ? state.bulkHold.until : null
-  const isPending = !state.bulkHold && state.bulk?.status === 'pending'
+const BulkNotice = memo(function BulkNotice({ bulk, bulkHold, actions, locale: _locale }) {
+  const holdUntil = bulkHold && !bulkHold.pending && Number.isFinite(bulkHold.until) ? bulkHold.until : null
+  const isPending = !bulkHold && bulk?.status === 'pending'
   const pendingStartRef = useRef(null)
   const pendingStart = isPending
-    ? (Number.isFinite(state.bulk.startedAt) ? state.bulk.startedAt : (pendingStartRef.current ??= Date.now()))
+    ? (Number.isFinite(bulk.startedAt) ? bulk.startedAt : (pendingStartRef.current ??= Date.now()))
     : (pendingStartRef.current = null)
   const [, setTick] = useState(0)
   useEffect(() => {
@@ -4168,20 +3980,20 @@ function BulkNotice({ state, actions }) {
     return () => clearInterval(timer)
   }, [isPending, holdUntil])
 
-  if (state.bulkHold) {
+  if (bulkHold) {
     const countdown = holdUntil !== null ? formatCountdown(holdUntil - Date.now()) : null
-    const rawDetail = typeof state.bulkHold.detail === 'string' ? state.bulkHold.detail.trim() : ''
-    const extraDetail = state.bulkHold.pending
+    const rawDetail = typeof bulkHold.detail === 'string' ? bulkHold.detail.trim() : ''
+    const extraDetail = bulkHold.pending
       ? (rawDetail === EN.bulkInFlight || rawDetail === ZH.bulkInFlight ? '' : rawDetail)
       : (REDUNDANT_BULK_DETAILS.has(rawDetail) ? '' : rawDetail)
     return jsxs('div', {
       'data-bulk-hold': 'true',
-      style: { ...box, display: 'flex', flexDirection: 'column', gap: '0.25rem' },
+      style: { ...BULK_NOTICE_BOX, display: 'flex', flexDirection: 'column', gap: '0.25rem' },
       children: [
         jsxs('div', {
           style: row({ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.25rem 0.5rem' }),
           children: [
-            jsx('span', { 'data-bulk-scope': 'true', style: { fontWeight: 500, color: T.text }, children: state.bulkHold.label }, 'label'),
+            jsx('span', { 'data-bulk-scope': 'true', style: { fontWeight: 500, color: T.text }, children: bulkHold.label }, 'label'),
             countdown !== null
               ? jsx('span', { 'data-bulk-countdown': 'true', style: { ...NO_SHRINK, fontVariantNumeric: 'tabular-nums' }, children: L.bulkHoldRemaining(countdown) }, 'countdown')
               : null
@@ -4191,7 +4003,7 @@ function BulkNotice({ state, actions }) {
           role: 'status',
           style: { display: 'flex', flexDirection: 'column', gap: '0.25rem' },
           children: [
-            jsx('div', { children: state.bulkHold.pending ? L.bulkWaiting : countdown !== null ? L.bulkHold : L.bulkHoldTimed }, 'hold'),
+            jsx('div', { children: bulkHold.pending ? L.bulkWaiting : countdown !== null ? L.bulkHold : L.bulkHoldTimed }, 'hold'),
             extraDetail ? jsx('div', { 'data-bulk-detail': 'true', children: extraDetail }, 'detail') : null
           ]
         }, 'status')
@@ -4201,23 +4013,22 @@ function BulkNotice({ state, actions }) {
   if (isPending) {
     const elapsedSeconds = Math.max(0, Math.floor((Date.now() - pendingStart) / 1000))
     if (elapsedSeconds < 3) return null
-    const label = state.bulk.label || L.allFeeds
+    const label = bulk.label || L.allFeeds
     return jsxs('div', {
       'data-bulk-pending': 'true',
-      style: { ...box, ...row({ justifyContent: 'space-between', gap: '0.5rem' }) },
+      style: { ...BULK_NOTICE_BOX, ...row({ justifyContent: 'space-between', gap: '0.5rem' }) },
       children: [
         jsx('span', { role: 'status', style: { minWidth: 0 }, children: L.bulkPending(label) }, 'text'),
         jsx('span', { 'data-bulk-elapsed': 'true', style: { ...NO_SHRINK, fontVariantNumeric: 'tabular-nums' }, children: L.bulkElapsed(elapsedSeconds) }, 'elapsed')
       ]
     })
   }
-  const bulk = state.bulk
-  if (!bulk || !BULK_FAILURES.includes(bulk.status)) return null
-  return jsxs('div', { role: 'status', 'data-bulk-outcome': bulk.status, style: { ...box, ...row({ justifyContent: 'space-between' }) }, children: [
+  if (!bulk || !BULK_FAILURES.has(bulk.status)) return null
+  return jsxs('div', { role: 'status', 'data-bulk-outcome': bulk.status, style: { ...BULK_NOTICE_BOX, ...row({ justifyContent: 'space-between' }) }, children: [
     jsx('span', { style: { minWidth: 0 }, children: bulk.message || L.bulkStale }, 'text'),
     jsx(Button, { type: 'button', variant: 'ghost', size: 'sm', style: NO_SHRINK, onClick: actions.dismissBulkNotice, children: L.dismiss }, 'dismiss')
   ] })
-}
+})
 
 /** Reserve pending content quietly; mounting per request identity resets the delay even
  *  during continuous loading. Unmounting shows ready/error content immediately, cancels the
@@ -4441,7 +4252,7 @@ const ListRegion = memo(function ListRegion({
           scopeGeneration, autoRead, bulk, bulkHold, configured, actions, locale: _locale
         }, 'toolbar'),
         state.showShortcuts && typeof actions.toggleShortcuts === 'function' ? jsx(ShortcutsPanel, { actions }, 'shortcuts-help') : null,
-        jsx(BulkNotice, { state, actions }, 'bulk-notice'),
+        bulk || bulkHold ? jsx(BulkNotice, { bulk, bulkHold, actions, locale: _locale }, 'bulk-notice') : null,
         state.refreshError ? jsxs('div', { role: 'status', 'data-refresh-error': 'true', style: { color: T.muted, padding: '0.5rem 0.75rem', fontSize: '0.8125rem', borderBottom: '1px solid ' + T.border, ...row({ justifyContent: 'space-between' }) }, children: [
           jsx('span', { style: { overflowWrap: 'anywhere', minWidth: 0 }, children: L.refreshFailed + ' ' + state.refreshError }, 'text'),
           jsx(Button, { type: 'button', variant: 'ghost', size: 'sm', style: NO_SHRINK, onClick: actions.refresh, children: L.retry }, 'retry')
@@ -4524,17 +4335,24 @@ function SummaryPanel({ summary, actions }) {
   }, 'summary')
 }
 
+const DISCUSS_REASON_LABELS = {
+  'insert-unknown': 'discussInsertUnknown',
+  'open-failed': 'discussOpenFailed',
+  'composer-not-ready': 'discussNotReady',
+  'draft-not-empty': 'discussDraftKept',
+  'no-workspace': 'discussNoWorkspace',
+  'workspace-not-ready': 'discussWorkspaceNotReady',
+  'workspace-unavailable': 'discussWorkspaceUnavailable',
+  'workspace-settings-failed': 'discussSettingsFailed',
+  'unsupported-host': 'discussUnsupported',
+  'cancelled': 'discussCancelled'
+}
+
 function HandoffPrompt({ pending, actions }) {
   const [copy, setCopy] = useState('idle')
   if (!pending) return null
-  const explain = pending.reason === 'insert-unknown' ? L.discussInsertUnknown : pending.reason === 'open-failed' ? L.discussOpenFailed
-    : pending.reason === 'composer-not-ready' ? L.discussNotReady : pending.reason === 'draft-not-empty' ? L.discussDraftKept
-    : pending.reason === 'no-workspace' ? L.discussNoWorkspace : pending.reason === 'workspace-not-ready' ? L.discussWorkspaceNotReady
-    : pending.reason === 'workspace-unavailable' ? L.discussWorkspaceUnavailable : pending.reason === 'workspace-settings-failed' ? L.discussSettingsFailed
-    : pending.reason === 'unsupported-host' ? L.discussUnsupported : pending.reason === 'cancelled' ? L.discussCancelled
-    : pending.status === 'unknown' ? L.handoffUnknown : pending.status === 'sent' ? L.handoffSent : pending.warning ? L.handoffMoved : pending.reason === 'no-target' || pending.reason === 'owner-mismatch'
-    ? L.handoffNoTarget
-    : L.handoffFailed
+  const labelKey = DISCUSS_REASON_LABELS[pending.reason]
+  const explain = labelKey ? L[labelKey] : L.handoffFailed
   const onCopy = async () => {
     const ok = await actions.copyContext(pending.prompt)
     setCopy(ok ? 'copied' : 'failed')
@@ -4576,11 +4394,7 @@ function HandoffPrompt({ pending, actions }) {
           {
             style: row({ flexWrap: 'wrap' }),
             children: [
-              pending.target
-                ? jsx(Button, { onClick: () => actions.reopenHandoff(pending.target), children: L.openNewChat }, 'reopen')
-                : jsx(Button, { onClick: onCopy, children: L.copyContext }, 'copy'),
-              // Discuss sent nothing, so copying its context is still a safe manual recovery.
-              pending.target && pending.kind === 'discuss' ? jsx(Button, { onClick: onCopy, children: L.copyContext }, 'copy-discuss') : null,
+              jsx(Button, { onClick: onCopy, children: L.copyContext }, 'copy'),
               jsx(Button, { onClick: actions.dismissHandoff, children: L.dismiss }, 'dismiss'),
               copy !== 'idle'
                 ? jsx('span', { style: { color: T.muted, fontSize: '0.8125rem' }, children: copy === 'copied' ? L.copied : L.copyFailed }, 'copy-status')
@@ -4925,7 +4739,7 @@ function ReaderView({ state, actions, narrow = false, layout = undefined, rootRe
         height: '100%',
         minHeight: 0
       },
-      children: [jsx(ReaderStyles, {}, 'styles'), ...(banner ? [banner, ...regions] : regions)]
+      children: [READER_STYLES_EL, ...(banner ? [banner, ...regions] : regions)]
     },
     'reader'
   )
@@ -5030,8 +4844,6 @@ function createReaderActions({ store, handoff, openExternal, copyToClipboard, sa
     selectCategory: id => store.selectCategory(id),
     selectFeed: id => store.selectFeed(id),
     clearScope: () => store.clearScope(),
-    nextPage: () => store.nextPage(),
-    prevPage: () => store.prevPage(),
     loadMore: () => store.loadMore(),
     retryLoadMore: () => store.retryLoadMore(),
     setListViewport: (index, top) => store.setListViewport(index, top),
@@ -5103,7 +4915,6 @@ function createReaderActions({ store, handoff, openExternal, copyToClipboard, sa
       }
     },
 
-    reopenHandoff: target => handoff ? handoff.reopen(target) : Promise.resolve(false),
     /** Clear the open article's settled summary; only then can an explicit click summarize again. */
     dismissSummary: () => {
       const state = store.getState()
@@ -5131,20 +4942,6 @@ function readPreference(ctx, key, fallback) {
 function useStoreState(store) {
   return useSyncExternalStore(store.subscribe, store.getState, store.getState)
 }
-
-/** Subscribe to one of the SDK's readonly atoms. */
-function useAtom(atom, fallback) {
-  const subscribe = useCallback(
-    listener => (atom && typeof atom.listen === 'function' ? atom.listen(listener) : () => {}),
-    [atom]
-  )
-  const snapshot = useCallback(() => (atom && typeof atom.get === 'function' ? atom.get() : fallback), [atom, fallback])
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
-}
-
-const IDLE_HANDOFF = { status: 'idle' }
-const NO_SUMMARIES = Object.freeze({})
-const noSubscription = () => () => {}
 
 /**
  * The route's component. Owns the store, the first load and the profile watcher, and shows
@@ -5220,31 +5017,34 @@ function ScopedReaderPage({ adapter, scope, handoff, narrow }) {
   }, [])
   const pendingHandoff = handoffState.scopeKey === state.scopeKey && handoffState.status === 'fallback' ? handoffState : null
   const openId = positiveId(state.article?.id)
-  const hasSummary = openId !== null && Object.values(summaries).some(record => record.scopeKey === state.scopeKey && record.entryId === openId)
+  let hasSummary = false
+  if (openId !== null) {
+    for (const key in summaries) {
+      const record = summaries[key]
+      if (record.scopeKey === state.scopeKey && record.entryId === openId) { hasSummary = true; break }
+    }
+  }
   const articleSummary = hasSummary ? summaries[summaryKeyForArticle(state.scopeKey, state.article)] || null : null
   return jsx(ReaderView, { state: { ...state, pendingHandoff, articleSummary, handoffWorking: handoffState.status === 'working' }, actions, layout: narrow ? 'single' : measuredLayout, rootRef })
 }
-ReaderPage.dispose = () => { registrationHandoff?.dispose(); registrationFence.dispose() }
+ReaderPage.dispose = () => {
+  registrationHandoff?.dispose()
+  registrationHandoff = null
+  activeAdapter = null
+  activeDiscuss = null
+  registrationFence.dispose()
+}
 
 
 // --- Test seam ---------------------------------------------------------------------------
 // Factory-local test seam; production receives only ReaderPage.
 internals.createReaderStore = createReaderStore
-internals.createScopeWatcher = createScopeWatcher
 internals.createBulkFence = createBulkFence
 internals.MAX_BULK_FENCES = MAX_BULK_FENCES
 internals.scopeKeyOf = scopeKeyOf
 internals.VIEWS = VIEWS
 internals.positiveId = positiveId
-internals.pageCount = pageCount
-internals.pageNumber = pageNumber
-internals.hasNextPage = hasNextPage
-internals.hasPrevPage = hasPrevPage
-internals.canGoBack = canGoBack
-internals.canGoNext = canGoNext
-internals.pageTotal = pageTotal
 internals.totalUnreadOf = totalUnreadOf
-internals.MAX_PAGE_HISTORY = MAX_PAGE_HISTORY
 internals.parseArticleHtml = parseArticleHtml
 internals.renderArticleNodes = renderArticleNodes
 internals.safeHref = safeHref

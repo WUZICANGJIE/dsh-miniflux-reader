@@ -77,7 +77,6 @@ test('independent: uncertain 504 immediately disables mutation buttons as TRIAL 
   const article=m.$('[data-region="article"]')
   await settle(()=>click(article.querySelector('[data-action="toggle-star"]')))
   const row=m.$('[data-entry-row="103"]')
-  console.log('ERROR_UI',JSON.stringify({readDisabled:article.querySelector('[data-action="toggle-read"]').disabled,starDisabled:article.querySelector('[data-action="toggle-star"]').disabled,warning:row.querySelector('[data-write-error]')?.textContent,uncertaintyLabel:!!row.querySelector('[data-write-uncertain]')}))
   assert.ok(article.querySelector('[data-action="toggle-read"]').disabled,'TRIAL promises disabled buttons after uncertain timeout, but read button remains enabled')
   assert.ok(article.querySelector('[data-action="toggle-star"]').disabled)
   assert.ok(row.querySelector('[data-write-uncertain]'))
@@ -85,7 +84,8 @@ test('independent: uncertain 504 immediately disables mutation buttons as TRIAL 
  }finally{await m.unmount();ctx.disposers.filter(x=>typeof x==='function').forEach(x=>x());ctx.cleanup()}
 })
 
-test('independent: uncertain 504 error preserves uncertainty before any refresh and excludes auto-read',async()=>{
+test('independent: uncertain 504 error preserves uncertainty before any refresh and excludes auto-read',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
  const l=createLibrary({count:60,newest:1000});const writes=[];let quarantined=false
  const rest=async(path,opts)=>{
   if(opts?.method==='PUT'){
@@ -98,11 +98,11 @@ test('independent: uncertain 504 error preserves uncertainty before any refresh 
   }
   const b=await l.rest(path,opts);if(Array.isArray(b.entries))b.entries=b.entries.map(e=>({...e,uncertain:quarantined&&e.id===1000}));return b
  }
- const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'page-turn',isVisible:()=>true});await s.init()
+ const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'scroll',isVisible:()=>true});await s.init()
  const result=await s.setStarred(1000,true);assert.notEqual(result.status,'applied')
- console.log('AFTER_UNCERTAIN_504',JSON.stringify({entryUncertain:s.getState().entries.find(e=>e.id===1000).uncertain,error:s.getState().writeErrors[1000]}))
- s.noteExposed(1000);s.noteExposed(999);await s.nextPage();await settle()
- console.log('FRONTEND_PUT_ATTEMPTS',JSON.stringify(writes),'ACTUAL_UPSTREAM_MUTATIONS_AFTER_FENCE',l.writes.length)
+ s.resetScrollEvidence(true);s.noteExposed(1000);s.noteExposed(999)
+ s.noteScrollCrossings([1000,999],s.getState().queryGeneration)
+ t.mock.timers.tick(200);for(let i=0;i<20;i++)await Promise.resolve()
  assert.equal(writes.length,2);assert.deepEqual(writes[1].body.entry_ids,[999],'potentially-late write target was silently included in auto-read attempt after uncertain 504')
  s.dispose()
 })
@@ -137,11 +137,15 @@ test('queued cross-field mutation is never dispatched after plain rejection',asy
  s.dispose()
 })
 
-test('rejected status batch holds every target without guessing canonical states',async()=>{
+test('rejected status batch holds every target without guessing canonical states',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']})
  const l=createLibrary({count:60,newest:1000})
  const rest=async(path,opts)=>{if(opts?.method==='PUT'&&path==='/entries/status')throw new Error('Failed to fetch');return l.rest(path,opts)}
- const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'page-turn',isVisible:()=>true});await s.init()
- s.noteExposed(1000);s.noteExposed(999);await s.nextPage();await settle();await s.prevPage()
+ const s=internals.createReaderStore({rest,scope:{profile:'default'},autoRead:'scroll',isVisible:()=>true});await s.init()
+ s.resetScrollEvidence(true);s.noteExposed(1000);s.noteExposed(999)
+ s.noteScrollCrossings([1000,999],s.getState().queryGeneration)
+ t.mock.timers.tick(200);for(let i=0;i<20;i++)await Promise.resolve()
+ await s.refresh()
  for(const id of [1000,999]){
   const entry=s.getState().entries.find(e=>e.id===id)
   assert.equal(entry.status,'unread');assert.equal(entry.starred,false);assert.equal(entry.uncertain,true)

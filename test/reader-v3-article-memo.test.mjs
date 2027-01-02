@@ -76,4 +76,19 @@ test('actual React ArticleRegion memoizes unchanged body and base through list a
   assert.equal(globalThis.__V3_RENDER_CALLS__, 3)
   assert.match(mounted.$('[data-article-body]').textContent, /Changed body/)
   assert.ok(!mounted.$('img'))
+  // Exercise full empty -> loading -> error -> ready -> empty hook lifecycle without hook mismatch.
+  state = { ...state, selectedId: null, article: null, articleStatus: 'idle', articleError: null }
+  await settle(() => mounted.root.render(render()))
+  assert.equal(mounted.$('[data-article-body]'), null)
+  state = { ...state, selectedId: 100, article: null, articleStatus: 'loading', articleError: null }
+  await settle(() => mounted.root.render(render()))
+  state = { ...state, selectedId: 100, article: null, articleStatus: 'error', articleError: 'Fixture error' }
+  await settle(() => mounted.root.render(render()))
+  state = { ...state, selectedId: 100, article: { ...store.getState().article, url: 'https://news.example.org/posts/story', content: '<p>Recovered</p><img src="chart.png">' }, articleStatus: 'ready', articleError: null }
+  await settle(() => mounted.root.render(render()))
+  assert.ok(mounted.$('img'))
+  state = { ...state, selectedId: null, article: null, articleStatus: 'idle', articleError: null }
+  await settle(() => mounted.root.render(render()))
+  assert.equal(mounted.$('img'), null)
+  store.dispose()
 })

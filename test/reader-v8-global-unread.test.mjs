@@ -31,8 +31,18 @@ test('a hidden feed is left out of the All feeds count', () => {
   assert.equal(totalUnreadOf(categories, feeds.map(f => f.id === 12 ? { ...f, hide_globally: true } : f)), 11)
 })
 
-test('a hidden category leaves out every feed in it', () => {
-  assert.equal(totalUnreadOf(categories.map(c => c.id === 2 ? { ...c, hide_globally: true } : c), feeds), 10)
+test('a hidden category leaves out every feed in it (both model helper and mounted sidebar)', async () => {
+  const hiddenCategories = categories.map(c => c.id === 2 ? { ...c, hide_globally: true } : c)
+  assert.equal(totalUnreadOf(hiddenCategories, feeds), 10)
+  const state = { status: 'ready', view: 'unread', configured: true, categoryId: null, feedId: null,
+    entries: [], total: 0, article: null, articleStatus: 'idle', selectedId: null, autoRead: 'off',
+    categories: hiddenCategories,
+    feeds: feeds.map(f => ({ ...f, title: 'Feed ' + f.id })) }
+  const page = await mount(createElement(internals.ReaderView, { state, actions: { setView() {}, clearScope() {}, selectCategory() {}, selectFeed() {}, refresh() {} } }))
+  try {
+    assert.equal(page.$('[data-sidebar-item="all"]').querySelector('[data-unread-count]').getAttribute('data-unread-count'), '10')
+    assert.match(page.$('[data-category-id="2"]').querySelector('[data-unread-count]').getAttribute('title'), /Hidden from global unread/)
+  } finally { await page.unmount() }
 })
 
 test('sidebar explains a category count larger than global unread without changing either scope', async () => {

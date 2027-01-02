@@ -1,6 +1,6 @@
 /** Adapted from Hermes Miniflux Reader 082e2533 (MIT); same reader-state regression. */
 import assert from 'node:assert/strict'
-import { test, afterEach } from 'node:test'
+import { test, afterEach, mock } from 'node:test'
 import { jsx } from 'react/jsx-runtime'
 import { useSyncExternalStore } from 'react'
 import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
@@ -33,7 +33,7 @@ globalThis.ResizeObserver = class {
 // Frame timestamps advance like a 60Hz display (smooth wheel easing is time-based).
 let clock = 0
 const frame = () => settle(() => { const batch = [...frames.values()]; frames.clear(); clock += 1000 / 60; batch.forEach(fn => fn(clock)) })
-const waitBatch = () => settle(() => new Promise(r => setTimeout(r, 180)))
+const waitBatch = (ms = 180) => settle(async () => { mock.timers.tick(ms); for (let i = 0; i < 10; i++) await Promise.resolve() })
 const statusWrites = () => writeCalls(library.fixture).filter(c => c.bare === '/entries/status')
 const event = (type, props = {}) => { const e = new FakeEvent(type); Object.assign(e, props); root.dispatchEvent(e); return e }
 // The browser scrolls the list natively; native-scroll.mjs plays its part after real input.
@@ -48,6 +48,7 @@ async function scroll(top, intent = true) {
   if (intent) await idle()
 }
 async function setup(count = 60) {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   height = 352; hidden = false; narrowMode = false; setVisibility('visible')
   library = createLibrary({ count, newest: 10000 })
   store = createReaderStore({ rest: library.rest, scope: () => ({ profile: 'default' }), isVisible: () => document.visibilityState === 'visible' })
@@ -57,7 +58,7 @@ async function setup(count = 60) {
   mounted = await mount(jsx(Live, {})); root = mounted.$('[data-list-scroller]')
   await frame()
 }
-afterEach(async () => { if (mounted) await mounted.unmount(); mounted = null; store?.dispose(); frames.clear(); root = null })
+afterEach(async () => { if (mounted) await mounted.unmount(); mounted = null; store?.dispose(); frames.clear(); root = null; mock.timers.reset() })
 
 test('actual viewport exposure then genuine downward top crossing marks read, but programmatic scroll and unseen leaps do not', async () => {
   await setup()
@@ -240,7 +241,7 @@ for (const phase of ['before-first-frame', 'during-animation', 'after-animation'
 test('a scroll-key explanation expires: a later programmatic move is read-only', async () => {
   await setup()
   await settle(() => event('keydown', { key: 'PageDown' })) // trusted, but nothing scrolled natively
-  await settle(() => new Promise(r => setTimeout(r, 650)))
+  await waitBatch(650)
   await scroll(176, false); await waitBatch()
   assert.deepEqual(statusWrites(), [])
 })

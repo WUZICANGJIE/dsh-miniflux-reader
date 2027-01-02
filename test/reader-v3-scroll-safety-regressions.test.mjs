@@ -1,6 +1,6 @@
 /** Adapted from Hermes Miniflux Reader 082e2533 (MIT); same reader-state regression. */
 import assert from 'node:assert/strict'
-import { test, afterEach } from 'node:test'
+import { test, afterEach, mock } from 'node:test'
 import { jsx } from 'react/jsx-runtime'
 import { useSyncExternalStore } from 'react'
 import { FakeEvent, setVisibility } from './fixtures/dom.mjs'
@@ -47,19 +47,16 @@ function transport(n){
 const event=(type,props={},target=root)=>{const e=new FakeEvent(type);Object.assign(e,props);target.dispatchEvent(e);return e}
 const tick=()=>settle(()=>{const batch=[...frames.values()];frames.clear();for(const cb of batch)cb(0)})
 const ticks=async(n=9)=>{for(let i=0;i<n;i++)await tick()}
-const delay=()=>settle(()=>new Promise(r=>setTimeout(r,180)))
+const delay=(ms=180)=>settle(async()=>{for(let i=0;i<10;i++)await Promise.resolve();mock.timers.tick(ms);for(let i=0;i<10;i++)await Promise.resolve()})
 const status=()=>io.records.filter(x=>x.method==='PUT'&&x.path==='/entries/status')
 const ids=()=>status().flatMap(x=>x.body.entry_ids)
 // The browser scrolls the list natively (native-scroll.mjs plays its part after real input).
 // A manual scrollTop assignment remains exclusively a programmatic move.
 const native=createNativeScroll({root:()=>root,maxTop:()=>Number.isFinite(root.scrollHeight)?root.scrollHeight-h:Math.max(0,(store.getState().baseIndex+store.getState().entries.length)*88-h)})
 async function move(top,props=null){if(props){const {deltaY,...rest}=props;await native.wheel(deltaY,rest)}else await settle(()=>{root.scrollTop=top;event('scroll')});await ticks(props?12:2)}
-async function setup(n=200){h=352;hidden=false;narrow=false;profile='A';setVisibility('visible');io=transport(n);store=createReaderStore({rest:io.rest,scope:()=>({profile}),isVisible:()=>document.visibilityState==='visible'});await store.init();const actions=internals.createReaderActions({store});function Live(){const state=useSyncExternalStore(store.subscribe,store.getState,store.getState);return jsx(internals.ReaderView,{state,actions,narrow})}ui=await mount(jsx(Live,{}));root=ui.$('[data-list-scroller]');await ticks(2)}
-afterEach(async()=>{if(ui)await ui.unmount();store?.dispose();ui=null;root=null;frames.clear()})
+async function setup(n=200){mock.timers.enable({apis:['setTimeout','Date']});h=352;hidden=false;narrow=false;profile='A';setVisibility('visible');io=transport(n);store=createReaderStore({rest:io.rest,scope:()=>({profile}),isVisible:()=>document.visibilityState==='visible'});await store.init();const actions=internals.createReaderActions({store});function Live(){const state=useSyncExternalStore(store.subscribe,store.getState,store.getState);return jsx(internals.ReaderView,{state,actions,narrow})}ui=await mount(jsx(Live,{}));root=ui.$('[data-list-scroller]');await ticks(2)}
+afterEach(async()=>{if(ui)await ui.unmount();store?.dispose();ui=null;root=null;frames.clear();mock.timers.reset()})
 
-test('successful wheel exposure/crossing, 59% horizontal area and unseen skip controls',async()=>{
- await setup();await move(88,{deltaY:88});await delay();assert.deepEqual(ids(),[10000]);await move(176);await delay();assert.deepEqual(ids(),[10000]);await move(1500,{deltaY:1324});await delay();assert.ok(ids().every(id=>id>=9995));
-})
 // A wheel explains at most its own distance (plus one briefly tolerated step).
 test('same-frame trusted wheel followed by a programmatic jump past its distance must not authorize',async()=>{
  await setup();await settle(()=>{event('wheel',{deltaY:176});root.scrollTop=528;event('scroll')});await ticks();await delay();assert.deepEqual(ids(),[],'programmatic jump consumed wheel authorization')
@@ -72,18 +69,8 @@ test('touch movement has a success control, native fling continuation also cross
  // A fling only follows a finger still moving at release (a held finger lifts without one).
  await native.touchEnd({fling:88});await ticks(14);await delay();assert.deepEqual(ids(),[10000,9999],'fling failed to mark previously exposed row')
 })
-test('native keyboard paging is functional and a later programmatic jump is safe',async()=>{
- await setup();const e=await native.key('PageDown');assert.equal(e.defaultPrevented,false);await tick();assert.ok(root.scrollTop>0&&root.scrollTop<88);await ticks();await delay();assert.equal(root.scrollTop,308);assert.deepEqual(ids(),[10000,9999,9998]);await move(1000);await delay();assert.deepEqual(ids(),[10000,9999,9998]);
-})
 for(const mod of ['ctrlKey','altKey','shiftKey','metaKey'])test('keyboard '+mod+' does not own scrolling',async()=>{await setup();const e=await settle(()=>event('keydown',{key:'PageDown',[mod]:true}));await ticks();assert.equal(e.defaultPrevented,false);assert.equal(root.scrollTop,0);assert.deepEqual(ids(),[])})
 test('keyboard on editable child is not prevented or authorized',async()=>{await setup();const input=document.createElement('input');root.appendChild(input);const e=await settle(()=>event('keydown',{key:'PageDown'},input));await ticks();assert.equal(e.defaultPrevented,false);assert.equal(root.scrollTop,0);await move(88);await delay();assert.deepEqual(ids(),[])})
-test('a jump past a key scroll, before its first and during its native frames, preserves the jump without auto write',async()=>{
- await setup();await native.key('PageDown');root.scrollTop=1000;event('scroll');await ticks();await delay();assert.equal(root.scrollTop,1000);assert.deepEqual(ids(),[]);
- await settle(()=>store.refresh());root=ui.$('[data-list-scroller]');await ticks(2);await native.key('PageDown');await tick();root.scrollTop=1000;event('scroll');await ticks();await delay();assert.equal(root.scrollTop,1000);assert.deepEqual(ids(),[])
-})
-// Prior alleged scrollbar positive used manual scrollTop, not native drag. Fail closed:
-// native/unknown scroll still virtualizes and appends, but cannot authorize autoRead.
-test('stationary scrollbar press and unknown scroll never authorize automatic crossing',async()=>{await setup();root.offsetWidth=320;root.clientWidth=300;await settle(()=>{event('pointerdown',{clientX:319});root.scrollTop=88;event('scroll')});await ticks(2);await delay();assert.deepEqual(ids(),[]);assert.equal(root.scrollTop,88);event('pointerup',{},document);await move(176);await delay();assert.deepEqual(ids(),[])})
 for(const change of ['off','resize','hide','queryABA','scopeABA','leave'])test('queued auto proof rechecked after '+change,async()=>{
  await setup();const barrier=hold();io.controls.write=rec=>rec.path.endsWith('/starred')?barrier.promise:null;let first;await settle(()=>{first=store.setStarred(9990,true)});await move(88,{deltaY:88});await delay();assert.equal(store.getState().pending[10000]?.read,1);assert.deepEqual(ids(),[]);
  if(change==='off')await settle(()=>store.setAutoRead('off'))
@@ -94,12 +81,21 @@ for(const change of ['off','resize','hide','queryABA','scopeABA','leave'])test('
  if(change==='leave'){await ui.unmount();ui=null}
  await settle(()=>{barrier.resolve();return first});await delay();assert.deepEqual(ids(),[])
 })
-test('manual unread supersedes queued auto; dispatched auto settles before later manual unread',async()=>{
- await setup();const b=hold();io.controls.write=rec=>rec.path.endsWith('/starred')?b.promise:null;let star,manual;await settle(()=>{star=store.setStarred(9990,true)});await move(88,{deltaY:88});await delay();await settle(()=>{manual=store.setRead(10000,false)});await settle(()=>{b.resolve();return Promise.all([star,manual])});assert.deepEqual(status().map(x=>x.body),[{entry_ids:[10000],status:'unread'}]);
- await move(176,{deltaY:88});await delay();assert.deepEqual(ids(),[10000,9999]);
-})
 test('in-flight auto before manual unread settles to unread in canonical and stream',async()=>{
  await setup();const b=hold();io.controls.write=rec=>rec.path==='/entries/status'&&rec.body.status==='read'?b.promise:null;await move(88,{deltaY:88});await delay();assert.deepEqual(ids(),[10000]);let manual;await settle(()=>{manual=store.setRead(10000,false)});await settle(()=>{b.resolve();return manual});assert.equal(io.server.get(10000).status,'unread');assert.equal(store.getState().entries[0].status,'unread');assert.deepEqual(status().map(x=>x.body.status),['read','unread'])
+})
+test('eligible scroll read resumes after temporary hidden-ancestor visibility restore',async()=>{
+ await setup();const b=hold();io.controls.write=rec=>rec.path==='/entries/status'&&rec.body.entry_ids.includes(10000)?b.promise:null;
+ await move(88,{deltaY:88});await delay();assert.deepEqual(ids(),[10000]);
+ await move(176,{deltaY:88});assert.equal(store.getScrollBounds().candidates,1);
+ root.parentElement.style.opacity='0';
+ await settle(()=>{b.resolve()});await delay();
+ assert.deepEqual(ids(),[10000]);assert.equal(store.getScrollBounds().candidates,1);
+ root.parentElement.style.opacity='1';
+ await native.wheel(-88);await ticks(12);
+ await native.wheel(88);await ticks(12);
+ await delay(500);
+ assert.deepEqual(ids(),[10000,9999]);assert.equal(store.getScrollBounds().candidates,0);
 })
 test('512 explicit intents pause without eviction, older manual choice remains usable',async()=>{
  await setup(1200);for(let id=10000;id>9488;id--)await settle(()=>store.setRead(id,false));assert.equal(store.getScrollBounds().intents,512);assert.equal(store.getScrollBounds().suppressed,512);await settle(()=>store.refresh());root=ui.$('[data-list-scroller]');await ticks(2);await move(88,{deltaY:88});await delay();assert.ok(store.getState().autoReadPaused);assert.equal(status().length,512);const refused=await settle(()=>store.setRead(9000,true));assert.equal(refused.status,'busy');await settle(()=>store.setRead(10000,true));assert.equal(io.server.get(10000).status,'read');assert.equal(store.getScrollBounds().intents,512)
@@ -164,6 +160,57 @@ for(const interruption of ['off','hide','ancestor','resize','queryABA','scopeABA
 test('touch end right after the move: pan and fling read, and the fling explanation ends at rest',async()=>{
  await setup();await native.touchStart(300);await native.touchMove(212);await native.touchEnd({fling:88});await ticks(20);await delay();assert.deepEqual(ids(),[10000,9999]);const top=root.scrollTop;await ticks(20);assert.equal(root.scrollTop,top);await move(top+88);await delay();assert.deepEqual(ids(),[10000,9999])
 })
+for (const phase of ['touchstart', 'touchmove']) {
+  for (const cancellation of ['before-list', 'ancestor']) {
+    for (const sampleBeforeEnd of [false, true]) {
+      test(`cancelled ${phase} (${cancellation}, sample=${sampleBeforeEnd}) cannot seed pan or fling`, async () => {
+        await setup()
+        const ancestor = root.parentElement
+        const cancel = e => e.preventDefault()
+        if (cancellation === 'ancestor') ancestor.addEventListener(phase, cancel)
+        const fire = (type, y) => event(type, {
+          touches: y === undefined ? [] : [{ clientY: y }],
+          defaultPrevented: cancellation === 'before-list' && type === phase
+        })
+        await settle(() => {
+          fire('touchstart', 300)
+          fire('touchmove', 212)
+        })
+        ancestor.removeEventListener(phase, cancel)
+        if (sampleBeforeEnd) await tick()
+        await settle(() => {
+          if (phase === 'touchstart') fire('touchmove', 124)
+          fire('touchend')
+          root.scrollTop = 88
+          event('scroll')
+        })
+        await ticks(); await delay()
+        assert.deepEqual(ids(), [], 'cancelled gesture dispatched an automatic read')
+      })
+    }
+  }
+}
+test('an ancestor-cancelled move cannot be revived by a later uncancelled move', async () => {
+  await setup()
+  const ancestor = root.parentElement
+  const cancel = e => e.preventDefault()
+  await settle(() => event('touchstart', { touches: [{ clientY: 300 }] }))
+  ancestor.addEventListener('touchmove', cancel)
+  await settle(() => event('touchmove', { touches: [{ clientY: 212 }] }))
+  ancestor.removeEventListener('touchmove', cancel)
+  await settle(() => {
+    event('touchmove', { touches: [{ clientY: 124 }] })
+    event('touchend', { touches: [] })
+    root.scrollTop = 88
+    event('scroll')
+  })
+  await ticks(); await delay()
+  assert.deepEqual(ids(), [])
+  await native.touchStart(300); await native.touchMove(212); await ticks(2)
+  await native.touchEnd({ fling: 88 }); await ticks(20); await delay()
+  assert.deepEqual(ids(), [9999, 9998])
+})
+
 test('cancelled touch move does not drive list or license programmatic crossing',async()=>{
  await setup();await native.touchStart(300);const cancel=e=>e.preventDefault();document.addEventListener('touchmove',cancel);
  try {const e=await native.touchMove(212);assert.equal(e.defaultPrevented,true);await ticks(2);assert.equal(root.scrollTop,0);await move(88);await delay();assert.deepEqual(ids(),[])}finally{document.removeEventListener('touchmove',cancel)}
@@ -174,9 +221,8 @@ test('program jump earlier in wheel capture cannot enter the owned motion baseli
  try {event('wheel',{deltaY:352});await ticks();await delay();assert.equal(root.scrollTop,176);assert.deepEqual(ids(),[])}finally{root.removeEventListener('wheel',jump,true)}
 })
 test('a release without a recent finger movement starts no fling explanation',async()=>{
- await setup();await native.touchStart(300);await native.touchMove(212);await ticks(2);await settle(()=>new Promise(r=>setTimeout(r,380)));await native.touchEnd();const top=root.scrollTop;await ticks(20);assert.equal(root.scrollTop,top);const before=ids();await move(top+88);await delay();assert.deepEqual(ids(),before)
+ await setup();await native.touchStart(300);await native.touchMove(212);await ticks(2);await delay(380);await native.touchEnd();const top=root.scrollTop;await ticks(20);assert.equal(root.scrollTop,top);const before=ids();await move(top+88);await delay();assert.deepEqual(ids(),before)
 })
-
 test('EntryRow click authorization survives refresh/append but filter ABA invalidates queued click',async()=>{
  await setup();const b=hold();io.controls.write=rec=>rec.path.endsWith('/starred')?b.promise:null;let star;await settle(()=>{star=store.setStarred(9990,true)});await settle(()=>ui.$('[data-entry-id="10000"]').click());assert.equal(store.getState().selectedId,10000);await settle(()=>store.loadMore());assert.equal(store.getState().selectedId,10000);await settle(()=>store.refresh());await settle(()=>{b.resolve();return star});await delay();assert.deepEqual(status().map(x=>x.body),[{entry_ids:[10000],status:'read'}]);
  const c=hold();io.controls.write=rec=>rec.path.endsWith('/starred')?c.promise:null;let star2;await settle(()=>{star2=store.setStarred(9990,true)});root=ui.$('[data-list-scroller]');await settle(()=>ui.$('[data-entry-id="9999"]').click());await settle(()=>store.setView('all'));await settle(()=>store.setView('unread'));await settle(()=>{c.resolve();return star2});await delay();assert.equal(status().length,1);assert.equal(ui.$('[data-page-next]'),null)

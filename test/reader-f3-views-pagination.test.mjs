@@ -61,12 +61,13 @@ describe('F3 views, scoping and pagination', () => {
       assert.equal(fixture.calls.length, 0)
     })
 
-    it('returns to the first page when the view changes', async () => {
-      await store.nextPage()
-      assert.equal(store.getState().pageIndex, 1)
+    it('resets the cursor and stream when the view changes', async () => {
+      served = { total: 100, ids: [99, 98] }
+      await store.loadMore()
+      assert.equal(store.getState().entries.length, 4)
       await store.setView('all')
-      assert.equal(store.getState().pageIndex, 0)
       assert.equal(lastEntriesQuery().get('before_entry_id'), null)
+      assert.equal(store.getState().entries.length, 2)
     })
 
   })
@@ -106,10 +107,12 @@ describe('F3 views, scoping and pagination', () => {
       assert.equal(fixture.calls.length, 0)
     })
 
-    it('returns to the first page when the scope changes', async () => {
-      await store.nextPage()
+    it('resets the stream when the scope changes', async () => {
+      served = { total: 100, ids: [99, 98] }
+      await store.loadMore()
       await store.selectCategory(22)
-      assert.equal(store.getState().offset, 0)
+      assert.equal(lastEntriesQuery().get('before_entry_id'), null)
+      assert.equal(store.getState().baseIndex, 0)
     })
 
     it('refuses a scope id that is not a positive integer', async () => {
@@ -121,69 +124,40 @@ describe('F3 views, scoping and pagination', () => {
     })
   })
 
-  describe('pagination', () => {
-    // v2: one bounded page = the entries below the last id shown (see v2-f2-cursor-paging).
-    it('advances by exactly one bounded page', async () => {
-      await store.nextPage()
+  describe('cursor loading', () => {
+    it('advances by one bounded page with before_entry_id, limit 25, and no offset', async () => {
+      served = { total: 100, ids: [99, 98] }
+      await store.loadMore()
       const query = lastEntriesQuery()
       assert.equal(query.get('before_entry_id'), '102')
       assert.equal(query.get('offset'), null)
       assert.equal(query.get('limit'), '25')
     })
 
-    it('goes back a page and never below the first one', async () => {
-      await store.nextPage()
-      await store.prevPage()
-      assert.equal(store.getState().pageIndex, 0)
-      assert.equal(store.getState().cursor, null)
-      fixture.calls.length = 0
-      await store.prevPage()
-      assert.equal(store.getState().pageIndex, 0)
-      assert.equal(fixture.calls.length, 0, 'a no-op page move must not refetch')
-    })
-
-    it('stops at the last page implied by the upstream total', async () => {
-      // Miniflux's total counts entries at/below the cursor; once it equals what is shown,
-      // there is nothing further.
-      served = { total: 30, ids: [1, 2] }
+    it('stops loading once exhausted by upstream total', async () => {
+      served = { total: 30, ids: [10, 9] }
       await store.reload()
-      served = { total: 2, ids: [1, 2] }
-      await store.nextPage()
-      assert.equal(store.getState().pageIndex, 1)
+      served = { total: 2, ids: [8, 7] }
+      await store.loadMore()
+      assert.equal(store.getState().exhausted, true)
       fixture.calls.length = 0
-      await store.nextPage()
-      assert.equal(store.getState().pageIndex, 1, 'paged past the last page')
+      await store.loadMore()
       assert.equal(fixture.calls.length, 0)
-    })
-
-    it('derives page position from the upstream total, not the page length', async () => {
-      served = { total: 120, ids: [1, 2] }
-      await store.reload()
-      const state = store.getState()
-      assert.equal(internals.pageCount(state.total, state.limit), 5)
-      assert.equal(internals.pageNumber(state.offset, state.limit), 1)
-      assert.equal(internals.hasNextPage(state.offset, state.limit, state.total), true)
-      assert.equal(internals.hasPrevPage(state.offset), false)
-    })
-
-    it('reports a single page when everything fits', async () => {
-      assert.equal(internals.pageCount(0, 25), 1)
-      assert.equal(internals.pageCount(25, 25), 1)
-      assert.equal(internals.pageCount(26, 25), 2)
     })
   })
 
   describe('refresh', () => {
-    it('refetches the current page with the same filters and no write', async () => {
+    it('refetches from the newest entries with the same filters and no write', async () => {
       await store.setView('starred')
       await store.selectCategory(22)
-      await store.nextPage()
+      served = { total: 100, ids: [99, 98] }
+      await store.loadMore()
       fixture.calls.length = 0
       await store.refresh()
       const query = lastEntriesQuery()
       assert.equal(query.get('view'), 'starred')
       assert.equal(query.get('category_id'), '22')
-      assert.equal(query.get('before_entry_id'), '102', 'refresh left the current page')
+      assert.equal(query.get('before_entry_id'), null)
       assert.deepEqual(fixture.methods(), ['GET'])
     })
 

@@ -84,10 +84,13 @@ test('old-scope ABA detail flag is ignored while new-scope A and B remain writab
   assert.deepEqual(d.puts.map(p => p.body.entry_ids), [[1000], [999]]); s.dispose()
 })
 
-test('observed detail hold survives list false flags and excludes page-turn auto-read without blocking B', async () => {
-  const d = await setup({ autoRead: 'page-turn' }), { s } = d
+test('observed detail hold survives list false flags and excludes scroll auto-read without blocking B', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const d = await setup({ autoRead: 'scroll' }), { s } = d
   d.flags.add(1000); await s.openEntry(1000); s.closeArticle(); d.flags.clear(); await s.refresh()
-  s.noteExposed(1000); s.noteExposed(999); await s.nextPage(); await flush()
+  s.resetScrollEvidence(true); s.noteExposed(1000); s.noteExposed(999)
+  s.noteScrollCrossings([1000, 999], s.getState().queryGeneration)
+  t.mock.timers.tick(200); await flush()
   assert.deepEqual(d.puts.map(p => p.body.entry_ids), [[999]])
   assert.equal(d.l.server.get(1000).status, 'unread'); assert.equal(d.l.server.get(999).status, 'read'); s.dispose()
 })
@@ -136,12 +139,15 @@ for (const rejected of [false, true]) test(`GET flag capacity race reserves an a
   assert.equal((await s.setStarred(699, true)).status, 'busy'); assert.equal(d.puts.length, 1); s.dispose()
 })
 
-test('in-flight status batch and new GET flags share the 256-slot budget before transport rejection', async () => {
-  const d = await setup({ count: 500, autoRead: 'page-turn' }), { s } = d, gate = defer()
+test('in-flight status batch and new GET flags share the 256-slot budget before transport rejection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const d = await setup({ count: 500, autoRead: 'scroll' }), { s } = d, gate = defer()
   for (let id = 950; id >= 701; id--) { d.flags.add(id); await s.openEntry(id) }
   assert.equal(s.getScrollBounds().uncertainty, 250)
+  s.resetScrollEvidence(true)
   d.holdPut(gate); for (let id = 1000; id >= 996; id--) s.noteExposed(id)
-  await s.nextPage(); await flush(); assert.deepEqual(d.puts[0].body.entry_ids, [1000, 999, 998, 997, 996])
+  s.noteScrollCrossings([1000, 999, 998, 997, 996], s.getState().queryGeneration)
+  t.mock.timers.tick(200); await flush(); assert.deepEqual(d.puts[0].body.entry_ids, [1000, 999, 998, 997, 996])
   for (const id of [700, 699]) { d.flags.add(id); await s.openEntry(id) }
   assert.equal(s.getScrollBounds().uncertainty, 251)
   assert.match(s.getState().autoReadPaused, /uncertainty.*capacity|capacity.*uncertainty/i)
@@ -179,10 +185,13 @@ test('GET hold on an already-dispatched target survives later unflagged canonica
   assert.equal((await s.setStarred(999, true)).status, 'applied'); assert.equal(d.puts.length, 2); s.dispose()
 })
 
-test('a queued automatic status batch drops newly flagged A but still sends unrelated B', async () => {
-  const d = await setup({ autoRead: 'page-turn' }), { s } = d, gate = defer()
+test('a queued automatic status batch drops newly flagged A but still sends unrelated B', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const d = await setup({ autoRead: 'scroll' }), { s } = d, gate = defer()
   d.holdPut(gate); const occupying = s.setStarred(998, true); await flush()
-  s.noteExposed(1000); s.noteExposed(999); await s.nextPage(); await flush()
+  s.resetScrollEvidence(true); s.noteExposed(1000); s.noteExposed(999)
+  s.noteScrollCrossings([1000, 999], s.getState().queryGeneration)
+  t.mock.timers.tick(200); await flush()
   d.flags.add(1000); await s.openEntry(1000)
   d.holdPut(null); gate.resolve(); await occupying; await flush()
   assert.deepEqual(d.puts.map(p => p.body), [{ starred: true }, { entry_ids: [999], status: 'read' }])

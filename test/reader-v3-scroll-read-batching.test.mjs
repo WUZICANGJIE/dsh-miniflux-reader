@@ -1,9 +1,12 @@
 /** Adapted from Hermes Miniflux Reader 082e2533 (MIT); same reader-state regression. */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, beforeEach, afterEach, mock } from 'node:test'
 import { createReaderStore } from './fixtures/reader.mjs'
 import { createLibrary } from './fixtures/library.mjs'
-const delay = () => new Promise(r => setTimeout(r, 180))
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+const delay = async (ms = 180) => { await flush(); mock.timers.tick(ms); await flush() }
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+afterEach(() => mock.timers.reset())
 async function setup(count = 200) {
   const l = createLibrary({ count, newest: 10000 })
   let visible = true
@@ -56,7 +59,7 @@ test('dispatch rechecks manual unread, pending/uncertain, visibility and query; 
   const { s, l } = await setup()
   l.hold.starred = true
   const barrier = s.setStarred(9995, true)
-  await new Promise(r => setTimeout(r, 0))
+  await flush()
   offer(s, [10000, 9999])
   await delay()
   const manual = s.setRead(10000, false)
@@ -96,7 +99,7 @@ test('hidden/resize/filter/dispose/Off cancels a batch already queued but not di
     const { s, l, hide } = await setup()
     l.hold.starred = true
     const barrier = s.setStarred(9995, true)
-    await new Promise(r => setTimeout(r, 0))
+    await flush()
     offer(s, [10000]); await delay()
     if (action === 'hidden') hide()
     if (action === 'resize') s.resetScrollEvidence(true)

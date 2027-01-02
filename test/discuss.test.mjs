@@ -83,7 +83,7 @@ async function scopedDiscussion(t) {
       resolve: async () => {
         if (state.failure) throw new Error('credential unavailable')
         const value = state.key
-        state.duringResolve?.()
+        await state.duringResolve?.()
         return { value }
       },
       describe: async () => { state.descriptions++; return { configured: !!state.key, writable: true } },
@@ -197,6 +197,44 @@ test('a host-observed A-B-A during the directory check invalidates the original 
   }
   await assert.rejects(f.start())
   assert.deepEqual(f.calls, [])
+})
+
+for (const yieldTicks of [1, 2]) test(`Discuss workspace read pins epoch before microtask continuation (yields=${yieldTicks})`, async t => {
+  const f = await scopedDiscussion(t)
+  f.state.pin = 'pinned'
+  const pending = f.start()
+  for (let i = 0; i < yieldTicks; i += 1) await Promise.resolve()
+  f.state.key = 'synthetic-key-b'
+  const bStatus = f.other.request('/status')
+  f.state.key = 'synthetic-key-a'
+  const aStatus = f.other.request('/status')
+  assert.notEqual((await bStatus).account_scope, f.scope)
+  assert.equal((await aStatus).account_scope, f.scope)
+  await assert.rejects(pending)
+  assert.equal(f.state.lastStatus, 409)
+  assert.deepEqual(f.calls, [])
+})
+
+test('Discuss rejects delayed first credential resolution after A -> B -> A', async t => {
+  const f = await scopedDiscussion(t)
+  f.state.pin = 'pinned'
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  f.state.duringResolve = () => {
+    f.state.duringResolve = null
+    entered.resolve()
+    return release.promise
+  }
+  const pending = f.start()
+  await entered.promise
+  f.state.key = 'synthetic-key-b'
+  assert.notEqual((await f.other.request('/status')).account_scope, f.scope)
+  f.state.key = 'synthetic-key-a'
+  assert.equal((await f.other.request('/status')).account_scope, f.scope)
+  release.resolve()
+  await assert.rejects(pending)
+  assert.equal(f.state.lastStatus, 409)
+  assert.deepEqual(f.calls, [])
+  assert.equal(f.getDraft(), '')
 })
 
 test('the unscoped Settings adapter can still configure a missing credential after a status read', async t => {

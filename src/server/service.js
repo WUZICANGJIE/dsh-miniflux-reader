@@ -36,6 +36,28 @@ const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 4 })
 const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 6, rejectUnauthorized: true })
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
 const JSON_LITERAL_RE = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y
+const CREDENTIAL_REF_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const TOKEN_RE = /^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/
+const VALID_GET_RE = /^\/v1\/(?:categories|feeds|feeds\/counters|me|version|entries|entries\/(?:ids|[1-9]\d*))$/
+const VALID_PUT_RE = /^\/v1\/(?:feeds|categories)\/[1-9]\d*\/mark-all-as-read$/
+const SEMVER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+const ENTRY_FILTER_KEYS = new Set(['view', 'limit', 'offset', 'feed_id', 'category_id', 'before_entry_id', 'search'])
+const VALID_VIEWS = new Set(['unread', 'starred', 'all'])
+const ENTRY_STATUS_SET = new Set(['read', 'unread', 'removed'])
+const VALID_SUMMARY_MODES = new Set(['default', 'auxiliary', 'model', 'deepseek-api'])
+const VALID_BULK_SCOPES = new Set(['all', 'feed', 'category'])
+const ACCOUNT_FIELDS = ['baseUrl', 'apiKeyEnv', 'apiKeyFile', 'scopeId']
+const SUMMARY_ERROR_MESSAGES = Object.freeze({
+  ACCOUNT_SIGN_IN_REQUIRED: 'Sign in to your DeepSeek account in DSH, then try summarizing again.',
+  MISSING_CREDENTIAL: 'Configure the selected model in DSH Settings → Models.',
+  INVALID_CREDENTIAL: 'Update the selected model credential in DSH Settings → Models.',
+  AUTH: 'The selected model could not authenticate. Check its account or API key in DSH.',
+  NO_ADAPTER: 'The selected model provider is unavailable. Choose another default model in DSH.',
+  RATE_LIMIT: 'The selected model is busy. Try summarizing again later.',
+  ACCOUNT_QUOTA: 'The DeepSeek account has insufficient quota for this summary.',
+  QUOTA: 'The selected model has insufficient quota for this summary.',
+  CLIENT_UPGRADE_REQUIRED: 'The selected model requires a newer DSH version.',
+})
 let upstreamActive = 0
 const upstreamWaiters = []
 let summaryActive = 0
@@ -153,20 +175,9 @@ function baseUrl(raw) {
 }
 
 function summaryFailure(code, attempt) {
-  const messages = {
-    ACCOUNT_SIGN_IN_REQUIRED: 'Sign in to your DeepSeek account in DSH, then try summarizing again.',
-    MISSING_CREDENTIAL: 'Configure the selected model in DSH Settings → Models.',
-    INVALID_CREDENTIAL: 'Update the selected model credential in DSH Settings → Models.',
-    AUTH: 'The selected model could not authenticate. Check its account or API key in DSH.',
-    NO_ADAPTER: 'The selected model provider is unavailable. Choose another default model in DSH.',
-    RATE_LIMIT: 'The selected model is busy. Try summarizing again later.',
-    ACCOUNT_QUOTA: 'The DeepSeek account has insufficient quota for this summary.',
-    QUOTA: 'The selected model has insufficient quota for this summary.',
-    CLIENT_UPGRADE_REQUIRED: 'The selected model requires a newer DSH version.',
-  }
-  const known = typeof code === 'string' && Object.hasOwn(messages, code)
+  const known = typeof code === 'string' && Object.hasOwn(SUMMARY_ERROR_MESSAGES, code)
   attempt.code = known || code === 'SIWC_UNSUPPORTED_PARAMETER' ? code : 'provider_error'
-  return new ReaderError(known ? 503 : 502, known ? messages[code] : 'The summary provider could not complete this request.')
+  return new ReaderError(known ? 503 : 502, known ? SUMMARY_ERROR_MESSAGES[code] : 'The summary provider could not complete this request.')
 }
 
 async function abortableSummary(run, signal) {
@@ -202,12 +213,16 @@ function lowestEffort(controls, model) {
 }
 
 /** One isolated LLM attempt: provider authentication stays with DSH; no Agent or Session. */
-async function hostSummary(llm, { route, configure }, prompt, signal, verifyDispatch, attempt) {
+async function hostSummary(llm, { route, configure }, prompt, signal, verifyDispatch, attempt, checkDispatchSync) {
   return abortableSummary(async () => {
     // Host adapters own output-token defaults; some reject an explicit cap.
     const call = await llm.prepareCall({ provider: route.provider, model: route.model }, signal, configure)
     await verifyDispatch()
     signal.throwIfAborted()
+    if (checkDispatchSync) {
+      const stale = checkDispatchSync()
+      if (stale) return await stale
+    }
     let size = 0; let finished = false
     attempt.stage = 'stream'
     attempt.code = 'invalid_response'
@@ -303,7 +318,7 @@ export async function readSecretFile(filename, dependencies = {}) {
     if (bytesRead > 4096) throw 0
     await verify()
     const key = UTF8_FATAL.decode(buf.subarray(0, bytesRead)).trim()
-    if (!/^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(key)) throw 0
+    if (!TOKEN_RE.test(key)) throw 0
     return key
   } catch { throw new ReaderError(503, 'The backend API key file must be a private, owned regular file containing one token.') }
   finally { for (const handle of handles.reverse()) await handle.close().catch(() => {}) }
@@ -323,11 +338,13 @@ function nativeFetch(url, options) {
     req.end(options.body)
   })
 }
-async function boundedJSON(response, max, gzipAllowed = false) {
+async function boundedJSON(response, max, gzipAllowed = false, signal) {
   const encoding = (response.headers.get('content-encoding') || 'identity').toLowerCase()
   if (encoding !== 'identity' && !(gzipAllowed && encoding === 'gzip')) throw new ReaderError(502, 'The upstream returned an unsupported content encoding.')
   if (Number(response.headers.get('content-length')) > max) { await cancelBody(response.body); throw new ReaderError(502, 'The upstream response is too large.', { code: 'response_too_large' }) }
   if (encoding === 'identity') {
+    const onAbort = () => { void cancelBody(response.body) }
+    signal?.addEventListener('abort', onAbort, { once: true })
     const chunks = []; let size = 0
     try {
       if (response.body) {
@@ -342,8 +359,9 @@ async function boundedJSON(response, max, gzipAllowed = false) {
     } catch (error) {
       await cancelBody(response.body)
       if (error instanceof ReaderError) throw error
+      if (signal?.aborted) throw error
       throw new ReaderError(502, 'The upstream returned an invalid response.')
-    }
+    } finally { signal?.removeEventListener('abort', onAbort) }
   }
   let bytes = 0
   const wire = new Transform({ transform(chunk, _, done) {
@@ -355,6 +373,12 @@ async function boundedJSON(response, max, gzipAllowed = false) {
   const decoder = createGunzip()
   const stream = source.pipe(wire).pipe(decoder)
   wire.on('error', error => decoder.destroy(error))
+  const onAbort = () => {
+    const aborted = new Error('aborted')
+    source.destroy(aborted); wire.destroy(aborted); decoder.destroy(aborted)
+    void cancelBody(response.body)
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
   const chunks = []; let size = 0
   try {
     for await (const chunk of stream) {
@@ -365,9 +389,11 @@ async function boundedJSON(response, max, gzipAllowed = false) {
     const data = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)
     return JSON.parse(UTF8_FATAL.decode(data))
   } catch (error) {
+    await cancelBody(response.body)
     if (error instanceof ReaderError) throw error
+    if (signal?.aborted) throw error
     throw new ReaderError(502, 'The upstream returned an invalid response.')
-  } finally { source.destroy(); wire.destroy(); decoder.destroy() }
+  } finally { signal?.removeEventListener('abort', onAbort); source.destroy(); wire.destroy(); decoder.destroy() }
 }
 async function cancelBody(body) {
   try { if (typeof body?.destroy === 'function') body.destroy(); else await body?.cancel() } catch {}
@@ -404,7 +430,7 @@ function entryDTO(raw, content = false) {
   if (!object(raw) || !isId(raw.id)) return null
   const dto = {
     id: raw.id, title: text(raw.title, 500), url: safeLink(raw.url), author: text(raw.author, 200), published_at: text(raw.published_at, 64),
-    status: ['read', 'unread', 'removed'].includes(raw.status) ? raw.status : 'unread', starred: raw.starred === true,
+    status: ENTRY_STATUS_SET.has(raw.status) ? raw.status : 'unread', starred: raw.starred === true,
     reading_time: count(raw.reading_time), feed_id: isId(raw.feed_id) ? raw.feed_id : isId(raw.feed?.id) ? raw.feed.id : null, feed_title: text(raw.feed?.title, 300),
   }
   if (content) dto.content = text(raw.content, 400_000)
@@ -440,7 +466,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     const legacyFile = c.apiKeyFile || env.MINIFLUX_API_KEY_FILE
     if (c.apiKeyEnv == null && legacyFile) return readKey(legacyFile)
     const ref = c.apiKeyEnv ?? 'MINIFLUX_API_KEY'
-    if (typeof ref !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) {
+    if (typeof ref !== 'string' || !CREDENTIAL_REF_RE.test(ref)) {
       throw new ReaderError(503, 'Configure apiKeyEnv as a DSH credential reference, such as MINIFLUX_API_KEY.')
     }
     let value
@@ -448,7 +474,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     catch { throw new ReaderError(503, 'The Miniflux API key could not be read from DSH credentials.') }
     if (value == null || value === '') throw new ReaderError(503, `Configure ${ref} in DSH credentials.`)
     const key = typeof value === 'string' ? value.trim() : ''
-    if (typeof value !== 'string' || value.length > 4096 || !/^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(key)) {
+    if (typeof value !== 'string' || value.length > 4096 || !TOKEN_RE.test(key)) {
       throw new ReaderError(503, 'The Miniflux API key in DSH credentials must contain one valid token.')
     }
     return key
@@ -462,14 +488,20 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     const scope = createHash('sha256').update(String(c.scopeId || 'default')).update('\0').update(origin).update('\0').update(key).digest('hex')
     if (scope !== currentScope) { caches.clear(); hints.clear(); cacheEpoch++; scopeEpoch++; currentScope = scope }
     if (expectedScope != null && expectedScope !== scope) throw new ReaderError(409, 'The Miniflux account changed.', { notSent: true, code: 'scope_changed', account_scope: scope })
-    return { origin, key, scope }
+    return { origin, key, scope, epoch: scopeEpoch }
+  }
+  async function statusSnapshot(opts = {}) {
+    try {
+      const s = await settings(opts.signal, opts.accountScope)
+      return { configured: true, base_url: s.origin, account_scope: s.scope, account_epoch: s.epoch }
+    } catch (error) {
+      if (!disposed && !opts.signal?.aborted && error?.code !== 'scope_changed') scopeEpoch++
+      return { configured: false, reason: error instanceof ReaderError ? error.detail : 'Miniflux is not configured.', account_epoch: scopeEpoch }
+    }
   }
   async function status(opts = {}) {
-    try { const s = await settings(opts.signal, opts.accountScope); return { configured: true, base_url: s.origin, account_scope: s.scope } }
-    catch (error) {
-      if (!disposed && !opts.signal?.aborted && error?.code !== 'scope_changed') scopeEpoch++
-      return { configured: false, reason: error instanceof ReaderError ? error.detail : 'Miniflux is not configured.' }
-    }
+    const { account_epoch: _, ...publicStatus } = await statusSnapshot(opts)
+    return publicStatus
   }
   function invalidate(scope, countsOnly = false) {
     cacheEpoch++
@@ -543,9 +575,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     throw new ReaderError(503, 'Miniflux is busy; try again shortly.', { notSent: true })
   }
   async function exchange(s, path, query = {}, { method = 'GET', body, deadline = now() + 15_000, callTimeoutMs = 15_000, signal } = {}) {
-    const validGet = /^\/v1\/(?:categories|feeds|feeds\/counters|me|version|entries|entries\/(?:ids|[1-9]\d*))$/.test(path)
-    const validPut = path === '/v1/entries' || /^\/v1\/(?:feeds|categories)\/[1-9]\d*\/mark-all-as-read$/.test(path)
-    if ((method === 'GET' && !validGet) || (method === 'PUT' && !validPut) || !['GET', 'PUT'].includes(method)) bad('Unsupported upstream operation.')
+    if ((method === 'GET' && !VALID_GET_RE.test(path)) || (method === 'PUT' && path !== '/v1/entries' && !VALID_PUT_RE.test(path)) || (method !== 'GET' && method !== 'PUT')) bad('Unsupported upstream operation.')
     const u = new URL(path, s.origin)
     for (const [key, value] of Object.entries(query)) u.searchParams.set(key, String(value))
     await acquire(deadline, signal)
@@ -566,7 +596,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         throw new ReaderError(status, response.status === 401 || response.status === 403 ? 'Miniflux refused these credentials.' : response.status === 404 ? 'That item no longer exists in Miniflux.' : 'Miniflux refused this request.',
           [401, 403].includes(response.status) ? { code: 'upstream_auth' } : {})
       }
-      return await boundedJSON(response, MAX_RESPONSE, true)
+      return await boundedJSON(response, MAX_RESPONSE, true, controller.signal)
     } catch (error) {
       if (error instanceof ReaderError) throw error
       throw new ReaderError(controller.signal.aborted ? 504 : 502, controller.signal.aborted ? 'The Miniflux request timed out.' : 'Miniflux could not be reached.', { notSent: !sent })
@@ -594,12 +624,36 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     })
   }
   async function lock(s, ids, bulk, signal) {
-    signalCheck(signal); purge(now())
-    const keys = ids.map(n => registryKey(s.scope, n))
-    const inScope = key => key.startsWith(`${s.scope}:`)
-    if (bulk ? [...held.keys()].some(inScope) : ids.some(n => isHeld(s.scope, n, now()))) throw new ReaderError(503, 'An earlier change has an uncertain remote outcome; changes are paused for 10 minutes.', { notSent: true })
-    if (bulk ? [...active].some(inScope) : active.has(registryKey(s.scope, 0)) || keys.some(key => active.has(key))) throw new ReaderError(503, 'Another change is still in progress; try again shortly.', { notSent: true })
-    if (new Set([...active, ...held.keys(), ...keys]).size > 64) throw new ReaderError(503, 'The write safety registry is full; no change was sent.', { notSent: true })
+    signalCheck(signal)
+    const t = now()
+    purge(t)
+    const prefix = `${s.scope}:`
+    const scopeKey = `${prefix}0`
+    const keys = ids.map(n => `${prefix}${n}`)
+    let heldConflict = false
+    if (held.size) {
+      if (bulk) {
+        for (const key of held.keys()) if (key.startsWith(prefix)) { heldConflict = true; break }
+      } else {
+        heldConflict = held.has(scopeKey) || keys.some(key => held.has(key))
+      }
+    }
+    if (heldConflict) throw new ReaderError(503, 'An earlier change has an uncertain remote outcome; changes are paused for 10 minutes.', { notSent: true })
+    let activeConflict = false
+    if (active.size) {
+      if (bulk) {
+        for (const key of active) if (key.startsWith(prefix)) { activeConflict = true; break }
+      } else {
+        activeConflict = active.has(scopeKey) || keys.some(key => active.has(key))
+      }
+    }
+    if (activeConflict) throw new ReaderError(503, 'Another change is still in progress; try again shortly.', { notSent: true })
+    if (active.size + held.size + keys.length > 64) {
+      const union = new Set(active)
+      for (const key of held.keys()) union.add(key)
+      for (const key of keys) union.add(key)
+      if (union.size > 64) throw new ReaderError(503, 'The write safety registry is full; no change was sent.', { notSent: true })
+    }
     for (const key of keys) active.add(key)
     return {
       quarantine() { for (const key of keys) held.set(key, now() + QUARANTINE_MS) },
@@ -622,7 +676,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     let raw
     try { raw = await exchange(s, `/v1/entries/${entryId}`, {}, { deadline }) }
     catch (error) { if (error.status === 404) return null; throw error }
-    if (raw?.id !== entryId || !['read', 'unread', 'removed'].includes(raw.status) || typeof raw.starred !== 'boolean') throw new ReaderError(502, 'Miniflux returned a state this reader could not verify.')
+    if (raw?.id !== entryId || !ENTRY_STATUS_SET.has(raw.status) || typeof raw.starred !== 'boolean') throw new ReaderError(502, 'Miniflux returned a state this reader could not verify.')
     return { id: entryId, status: raw.status, starred: raw.starred }
   }
   async function mutate(body, ids, field, opts = {}) {
@@ -659,7 +713,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     let raw
     try { raw = await exchange(s, '/v1/version', {}, { deadline, signal }) }
     catch (error) { throw new ReaderError(error.status || 502, requirement) }
-    const match = typeof raw?.version === 'string' && /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(raw.version)
+    const match = typeof raw?.version === 'string' && SEMVER_RE.exec(raw.version)
     if (!match) throw new ReaderError(502, requirement)
     const parts = match.slice(1).map(Number)
     const [major, minor, patch] = parts
@@ -704,27 +758,49 @@ export function createMinifluxService(config = {}, dependencies = {}) {
     if (!isId(row?.id) || row.status !== 'unread' || !isId(row.feed_id) || row.feed?.id !== row.feed_id || !sameScope || (below !== undefined && row.id >= below)) throw new ReaderError(502, 'Miniflux returned an unread count this reader could not verify.')
     return [raw.total, row.id]
   }
+  async function verifyAccountScope(expectedScope, admittedEpoch, signal, baseline = { ...configuration() }) {
+    let snap = await statusSnapshot({ signal })
+    let actual = snap.account_scope
+    let epoch = snap.account_epoch
+    // A credential lookup may have awaited a ref that the form just replaced.
+    const latest = configuration()
+    const changed = ACCOUNT_FIELDS.some(field => baseline[field] !== latest[field])
+    if (changed) {
+      snap = await statusSnapshot({ signal })
+      actual = snap.account_scope
+      epoch = snap.account_epoch
+    }
+    signal?.throwIfAborted()
+    const epochMoved = epoch !== scopeEpoch || (admittedEpoch !== undefined && epoch !== admittedEpoch)
+    if (changed || !actual || actual !== expectedScope || epochMoved) {
+      if (epoch !== scopeEpoch) actual = (await statusSnapshot({ signal })).account_scope
+      signal?.throwIfAborted()
+      throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: actual || 'unconfigured' })
+    }
+    return { scope: actual, epoch }
+  }
   return {
     get disposed() { return disposed },
     async discussionWorkspace({ signal, accountScope }) {
       // status(expectedScope) folds mismatches into 'not configured'. Read the actual
       // identity on both sides of the pin, without loading the Settings metadata.
-      const config = { ...configuration() }
-      const verify = async admittedEpoch => {
-        const { account_scope: actual } = await status({ signal })
-        const latest = configuration()
-        const changed = ['baseUrl', 'apiKeyEnv', 'apiKeyFile', 'scopeId'].some(field => config[field] !== latest[field])
-        if (changed || !actual || actual !== accountScope || admittedEpoch !== undefined && scopeEpoch !== admittedEpoch) {
-          const scope = changed ? (await status({ signal })).account_scope : actual
-          throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: scope || 'unconfigured' })
-        }
-        return actual
+      const baseline = { ...configuration() }
+      let admittedEpoch = accountScope && currentScope === accountScope ? scopeEpoch : undefined
+      const { epoch } = await verifyAccountScope(accountScope, admittedEpoch, signal, baseline)
+      if (admittedEpoch === undefined) admittedEpoch = epoch
+      if (epoch !== admittedEpoch || scopeEpoch !== admittedEpoch) {
+        const latestScope = (await statusSnapshot({ signal })).account_scope
+        signal?.throwIfAborted()
+        throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: latestScope || 'unconfigured' })
       }
-      await verify()
-      const admittedEpoch = scopeEpoch
       const discussionWorkspaceId = dependencies.discussionWorkspaceId?.()
-      const scope = await verify(admittedEpoch)
-      return { account_scope: scope, account_epoch: admittedEpoch, discussionWorkspaceId }
+      const finalCheck = await verifyAccountScope(accountScope, admittedEpoch, signal, baseline)
+      if (finalCheck.epoch !== admittedEpoch || scopeEpoch !== admittedEpoch) {
+        const latestScope = (await statusSnapshot({ signal })).account_scope
+        signal?.throwIfAborted()
+        throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: latestScope || 'unconfigured' })
+      }
+      return { account_scope: finalCheck.scope, account_epoch: admittedEpoch, discussionWorkspaceId }
     },
     async configuration() {
       const c = configuration()
@@ -781,10 +857,9 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       return { feeds: feeds.map(feed => ({ ...feed, unread_count: count(counters[feed.id]) })) }
     },
     async entries(input = {}, opts = {}) {
-      const allowed = ['view', 'limit', 'offset', 'feed_id', 'category_id', 'before_entry_id', 'search']
-      if (!object(input) || Object.keys(input).some(k => !allowed.includes(k))) bad('Unsupported article filter.')
+      if (!object(input) || Object.keys(input).some(k => !ENTRY_FILTER_KEYS.has(k))) bad('Unsupported article filter.')
       const view = input.view || 'unread'
-      if (!['unread', 'starred', 'all'].includes(view)) bad('view must be unread, starred or all.')
+      if (!VALID_VIEWS.has(view)) bad('view must be unread, starred or all.')
       if (input.offset !== undefined && String(input.offset) !== '0') bad('Use before_entry_id pagination; offsets are not supported.')
       const limit = input.limit === undefined ? 25 : id(input.limit, true)
       if (limit > 100) bad('limit must be between 1 and 100.')
@@ -798,9 +873,12 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         query.search = input.search
       }
       const s = await settings(opts.signal, opts.accountScope); const deadline = now() + 15_000
-      const hintKey = `${s.scope}:${JSON.stringify({ ...query, limit: undefined, before_entry_id: undefined })}`
-      const hint = hints.get(hintKey)
-      if (hint?.until > now()) query.limit = Math.min(query.limit, hint.limit)
+      let hintKey
+      if (hints.size > 0) {
+        hintKey = `${s.scope}\0${view}\0${query.feed_id || ''}\0${query.category_id || ''}\0${query.search || ''}`
+        const hint = hints.get(hintKey)
+        if (hint?.until > now()) query.limit = Math.min(query.limit, hint.limit)
+      }
       let raw
       for (;;) {
         try { raw = await exchange(s, '/v1/entries', query, { deadline, signal: opts.signal }); break }
@@ -812,7 +890,11 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         if (!isId(row?.id) || row.id >= cursor) throw new ReaderError(502, 'Miniflux returned an invalid article cursor.')
         cursor = row.id
       }
-      if (query.limit < limit) { while (hints.size >= 64) hints.delete(hints.keys().next().value); hints.set(hintKey, { limit: query.limit, until: now() + QUARANTINE_MS }) }
+      if (query.limit < limit) {
+        hintKey ??= `${s.scope}\0${view}\0${query.feed_id || ''}\0${query.category_id || ''}\0${query.search || ''}`
+        while (hints.size >= 64) hints.delete(hints.keys().next().value)
+        hints.set(hintKey, { limit: query.limit, until: now() + QUARANTINE_MS })
+      }
       if (held.size) purge(now())
       const hasHeld = held.size > 0
       const scopeHeld = hasHeld && held.has(registryKey(s.scope, 0))
@@ -853,7 +935,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       let guard; let sent = false; let uncertain = false; let result
       try {
         const scope = body?.scope
-        if (!['all', 'feed', 'category'].includes(scope)) bad('scope must be all, feed or category.')
+        if (!VALID_BULK_SCOPES.has(scope)) bad('scope must be all, feed or category.')
         exact(body, scope === 'all' ? ['scope'] : ['scope', `${scope}_id`])
         const target = scope === 'all' ? null : id(body[`${scope}_id`])
         const s = await settings(opts.signal, opts.accountScope)
@@ -900,7 +982,7 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 12_000 || typeof body.input_version !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(body.input_version)) bad('Invalid summary input.')
       const summaryConfig = configuration()
       const mode = summaryConfig.summaryMode || 'default'
-      if (!['default', 'auxiliary', 'model', 'deepseek-api'].includes(mode)) {
+      if (!VALID_SUMMARY_MODES.has(mode)) {
         warnFailure('summary', 'admission', 'invalid_mode')
         throw new ReaderError(503, 'Select a summary model in Miniflux settings.')
       }
@@ -915,19 +997,20 @@ export function createMinifluxService(config = {}, dependencies = {}) {
       const timer = setTimeout(() => controller.abort(), 60_000)
       const expectedScope = opts.accountScope
       const attempt = { stage: 'model', code: 'unavailable' }
-      let admittedEpoch
-      const verifyScope = () => abortableSummary(async () => {
-        const config = { ...configuration() }
-        let scope = (await status({ signal })).account_scope
-        // A credential lookup may have awaited a ref that the form just replaced.
-        const latest = configuration()
-        const changed = ['baseUrl', 'apiKeyEnv', 'apiKeyFile', 'scopeId'].some(field => config[field] !== latest[field])
-        if (changed) scope = (await status({ signal })).account_scope
+      let admittedEpoch = expectedScope && currentScope === expectedScope ? scopeEpoch : undefined
+      const rejectStaleEpoch = () => abortableSummary(async () => {
+        const latestScope = (await statusSnapshot({ signal })).account_scope
         signal.throwIfAborted()
-        if (changed || !scope || scope !== expectedScope || admittedEpoch !== undefined && scopeEpoch !== admittedEpoch) {
-          throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: scope || 'unconfigured' })
+        throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: latestScope || 'unconfigured' })
+      }, signal)
+      const verifyScope = () => abortableSummary(async () => {
+        const { epoch } = await verifyAccountScope(expectedScope, admittedEpoch, signal)
+        if (admittedEpoch === undefined) admittedEpoch = epoch
+        if (epoch !== admittedEpoch || scopeEpoch !== admittedEpoch) {
+          const latestScope = (await statusSnapshot({ signal })).account_scope
+          signal?.throwIfAborted()
+          throw new ReaderError(409, 'The Miniflux account changed.', { code: 'scope_changed', account_scope: latestScope || 'unconfigured' })
         }
-        admittedEpoch = scopeEpoch
       }, signal)
       try {
         await verifyScope()
@@ -950,8 +1033,16 @@ export function createMinifluxService(config = {}, dependencies = {}) {
             await verifyScope()
             if (native && resolve !== dependencies.getAuxiliaryResolver?.()) throw auxiliaryUnavailable()
           }
-          const result = await hostSummary(llm, selection, body.prompt, signal, verifyDispatch, attempt)
+          const checkDispatchSync = () => {
+            signal.throwIfAborted()
+            if (admittedEpoch === undefined || scopeEpoch !== admittedEpoch) return rejectStaleEpoch()
+            if (native && resolve !== dependencies.getAuxiliaryResolver?.()) throw auxiliaryUnavailable()
+            return null
+          }
+          const result = await hostSummary(llm, selection, body.prompt, signal, verifyDispatch, attempt, checkDispatchSync)
           await verifyScope()
+          signal.throwIfAborted()
+          if (admittedEpoch === undefined || scopeEpoch !== admittedEpoch) return await rejectStaleEpoch()
           return { entry_id: body.entry_id, input_version: body.input_version, ...result, truncated: false }
         }
         attempt.stage = 'credential'
@@ -959,9 +1050,10 @@ export function createMinifluxService(config = {}, dependencies = {}) {
         let key
         try { key = (await resolveCredential('DEEPSEEK_API_KEY'))?.value }
         catch { throw new ReaderError(503, 'The summary credential could not be read from DSH.') }
-        if (typeof key !== 'string' || !/^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(key)) throw new ReaderError(503, 'Configure the DeepSeek API key in DSH Settings → Models, or choose another summary model.')
+        if (typeof key !== 'string' || !TOKEN_RE.test(key)) throw new ReaderError(503, 'Configure the DeepSeek API key in DSH Settings → Models, or choose another summary model.')
         await verifyScope()
         signal.throwIfAborted()
+        if (admittedEpoch === undefined || scopeEpoch !== admittedEpoch) return await rejectStaleEpoch()
         attempt.stage = 'direct'
         const response = await fetchImpl(SUMMARY_URL, { method: 'POST', redirect: 'manual', signal,
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'identity' },
@@ -973,10 +1065,12 @@ export function createMinifluxService(config = {}, dependencies = {}) {
           throw new ReaderError(response.status === 429 ? 503 : 502, 'The summary provider refused this request.')
         }
         attempt.code = 'invalid_response'
-        const raw = await boundedJSON(response, 64 * 1024)
+        const raw = await boundedJSON(response, 64 * 1024, false, signal)
         const choice = raw?.choices?.[0]; const message = choice?.message
         if (!Array.isArray(raw?.choices) || raw.choices.length !== 1 || choice.finish_reason !== 'stop' || !object(message) || message.tool_calls || message.refusal || typeof message.content !== 'string' || !message.content.trim() || message.content.length > 12_000) throw new ReaderError(502, 'The summary provider returned an invalid summary.')
         await verifyScope()
+        signal.throwIfAborted()
+        if (admittedEpoch === undefined || scopeEpoch !== admittedEpoch) return await rejectStaleEpoch()
         return { entry_id: body.entry_id, input_version: body.input_version, text: message.content.trim(), model: SUMMARY_MODEL, provider: 'deepseek', truncated: false }
       } catch (error) {
         const failure = error instanceof ReaderError ? error : signal.aborted

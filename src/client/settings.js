@@ -10,14 +10,15 @@ export function validateConnection(baseUrl, ref) {
 }
 
 const fields = ['baseUrl', 'apiKeyEnv', 'discussionWorkspaceId', 'summaryMode', 'summaryModel']
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-const changed = (a, b) => fields.filter(field => !same(a[field], b[field]))
+const sameField = (a, b) => a === b || Boolean(a && b && typeof a === 'object' && typeof b === 'object' && a.provider === b.provider && a.model === b.model)
+const sameSettings = (a, b) => fields.every(field => sameField(a[field], b[field]))
+const changed = (a, b) => fields.filter(field => !sameField(a[field], b[field]))
 export function settingsValue(value = {}) {
   return { baseUrl: value.baseUrl || '', apiKeyEnv: value.apiKeyEnv ?? 'MINIFLUX_API_KEY',
     discussionWorkspaceId: value.discussionWorkspaceId ?? '',
     summaryMode: value.summaryMode || 'default', summaryModel: value.summaryModel ? { provider: value.summaryModel.provider, model: value.summaryModel.model } : null }
 }
-const isDirty = editor => changed(editor.base, editor.draft).length > 0 || !!editor.token
+const isDirty = editor => !!editor.token || !sameSettings(editor.base, editor.draft)
 const validRef = value => /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
 const validToken = value => !value || /^[A-Za-z0-9._~+\/-]{8,4096}={0,2}$/.test(value)
 function origin(address) {
@@ -296,7 +297,7 @@ export function createSettingsPage(React, P) {
         if (!accepted) { if (alive.current) setNotice(form.getSnapshot().revision !== previous.revision ? 'conflict' : 'refused'); return }
         committed = true
         const acceptedSnapshot = form.getSnapshot(), value = settingsValue(acceptedSnapshot.value)
-        if (!same(value, next)) {
+        if (!sameSettings(value, next)) {
           if (!prepared) update({ ...previous, saveResult: { config: true } })
           if (alive.current) setNotice('conflict')
           return
@@ -372,14 +373,15 @@ export function createSettingsPage(React, P) {
     // Keep write receipts for recovery, not as extra progress lines during the check.
     const showReceipts = !busy && result?.connection !== 'connected'
     const resultError = ['keyFailed', 'destinationUnconfirmed'].includes(result?.key) || result?.connection && !['connected', 'testing'].includes(result.connection)
+    const remoteConflict = conflict || notice === 'conflict' ? settingsValue(snapshot.value) : null
     return h('section', { ref: section, lang, className: 'mf-settings', 'aria-label': L.title, 'data-miniflux-settings': true },
       h('form', { noValidate: true, onSubmit: save, className: 'mf-settings-form' },
         h('div', { className: 'mf-settings-body' },
           !writable && h('p', { role: 'status', className: 'mf-settings-notice' }, L.readOnly),
-          (conflict || notice === 'conflict') && h('div', { role: 'alert', className: 'mf-settings-notice' },
+          remoteConflict && h('div', { role: 'alert', className: 'mf-settings-notice' },
             h('p', null, L.conflict),
-            h('dl', { className: 'mf-settings-diff' }, changed(editor.base, settingsValue(snapshot.value)).map(name => h(React.Fragment, { key: name },
-              h('dt', null, L[name]), h('dd', null, L.latest, ': ', display(settingsValue(snapshot.value)[name], name), h('br'), L.mine, ': ', display(editor.draft[name], name))))),
+            h('dl', { className: 'mf-settings-diff' }, changed(editor.base, remoteConflict).map(name => h(React.Fragment, { key: name },
+              h('dt', null, L[name]), h('dd', null, L.latest, ': ', display(remoteConflict[name], name), h('br'), L.mine, ': ', display(editor.draft[name], name))))),
             button(L.reload, () => setConfirm(true)), button(L.rebase, rebase)),
           notice && notice !== 'conflict' && h('p', { role: ['restored', 'connectionChanged'].includes(notice) ? 'status' : 'alert', className: 'mf-settings-notice' }, L[notice]),
           h('section', { className: 'mf-settings-group', 'aria-label': L.connection },
